@@ -137,6 +137,7 @@ export const SourceWizardModal: React.FC<SourceWizardModalProps> = ({
   const [inputMode, setInputMode] = useState<'topic-llm' | 'upload'>('topic-llm');
   const [topic, setTopic] = useState('');
   const [odmMode, setOdmMode] = useState(false);
+  const [autoOnlineImages, setAutoOnlineImages] = useState(true);
   const [durationSeconds, setDurationSeconds] = useState<number>(300);
   const [videoTheme, setVideoTheme] = useState<VideoThemeChoice>('auto');
   const [researchText, setResearchText] = useState('');
@@ -153,7 +154,13 @@ export const SourceWizardModal: React.FC<SourceWizardModalProps> = ({
   const [llmConfig, setLlmConfig] = useState<LlmConfig>(() =>
     initialLlmConfig?.apiKey ? initialLlmConfig : loadStoredLlmConfig()
   );
-  const [envLlmStatus, setEnvLlmStatus] = useState<{ configured: boolean; baseUrl?: string; model?: string }>({
+  const [envLlmStatus, setEnvLlmStatus] = useState<{
+    configured: boolean;
+    baseUrl?: string;
+    model?: string;
+    planningModel?: string;
+    fastModel?: string;
+  }>({
     configured: false,
   });
   const [useBrowserLlmOverride, setUseBrowserLlmOverride] = useState<boolean>(false);
@@ -260,18 +267,30 @@ export const SourceWizardModal: React.FC<SourceWizardModalProps> = ({
     let cancelled = false;
     fetch('/api/llm/status')
       .then((r) => (r.ok ? r.json() : null))
-      .then((status: { configured?: boolean; baseUrl?: string; model?: string } | null) => {
-        if (cancelled) return;
-        const envConfigured = Boolean(status?.configured);
-        setEnvLlmStatus({
-          configured: envConfigured,
-          baseUrl: status?.baseUrl,
-          model: status?.model,
-        });
-        // Prefer project .env automatically whenever server .env has GNAI_TOKEN configured.
-        setUseBrowserLlmOverride(!envConfigured);
-        setShowLlmConfig(!envConfigured && !merged.apiKey);
-      })
+      .then(
+        (
+          status: {
+            configured?: boolean;
+            baseUrl?: string;
+            model?: string;
+            planningModel?: string;
+            fastModel?: string;
+          } | null
+        ) => {
+          if (cancelled) return;
+          const envConfigured = Boolean(status?.configured);
+          setEnvLlmStatus({
+            configured: envConfigured,
+            baseUrl: status?.baseUrl,
+            model: status?.model,
+            planningModel: status?.planningModel,
+            fastModel: status?.fastModel,
+          });
+          // Prefer project .env automatically whenever server .env has GNAI_TOKEN configured.
+          setUseBrowserLlmOverride(!envConfigured);
+          setShowLlmConfig(!envConfigured && !merged.apiKey);
+        }
+      )
       .catch(() => {
         if (!cancelled) {
           setEnvLlmStatus({ configured: false });
@@ -478,6 +497,7 @@ export const SourceWizardModal: React.FC<SourceWizardModalProps> = ({
           durationSeconds: targetSec,
           domain: domainChoice,
           videoTheme,
+          autoOnlineImages,
           odmMode,
           rawText: rawTextForLlm,
           pptxSlides: pptxSlidesForLlm,
@@ -600,7 +620,12 @@ export const SourceWizardModal: React.FC<SourceWizardModalProps> = ({
         : videoTheme,
       llmConfig: projectLlmConfig,
       ttsConfig: {
-        defaultProvider: ttsProvider === 'ming-3.0' ? 'ming-3.0' : 'openformosa',
+        defaultProvider:
+          ttsProvider === 'ming-3.0'
+            ? 'ming-3.0'
+            : ttsProvider === 'omnivoice'
+            ? 'omnivoice'
+            : 'openformosa',
         openformosa: {
           baseUrl: 'http://127.0.0.1:8001/v1/tts',
           apiKey: '',
@@ -613,6 +638,12 @@ export const SourceWizardModal: React.FC<SourceWizardModalProps> = ({
           model: 'inclusionAI/Ming-3.0-tts',
           speaker: 'ming-tech-zh-en',
           style: 'professional-training',
+        },
+        omniVoice: {
+          baseUrl: 'http://127.0.0.1:8002/v1/tts',
+          apiKey: '',
+          model: 'k2-fsa/OmniVoice',
+          voice: 'default',
         },
         customVoice: selectedCustomVoice,
       },
@@ -891,17 +922,33 @@ export const SourceWizardModal: React.FC<SourceWizardModalProps> = ({
 
           {/* Optional Research Notes or PPTX/PDF Upload */}
           {inputMode === 'topic-llm' && (
-            <div>
-              <label className="block text-xs font-semibold uppercase tracking-wider text-slate-400 mb-1.5">
-                補充技術筆記 / 大綱（選填）
+            <div className="space-y-3">
+              <div>
+                <label className="block text-xs font-semibold uppercase tracking-wider text-slate-400 mb-1.5">
+                  補充技術筆記 / 大綱（選填）
+                </label>
+                <textarea
+                  rows={3}
+                  value={researchText}
+                  onChange={(e) => setResearchText(e.target.value)}
+                  placeholder="可貼上關鍵規格、量測數據或想強調的工程重點；留空將完全由 LLM 依主題規劃..."
+                  className="w-full px-3.5 py-2.5 rounded-lg bg-slate-900 border border-slate-700 text-sm text-white placeholder:text-slate-500 focus:outline-none focus:border-cyan-400"
+                />
+              </div>
+              <label className="flex items-start gap-2.5 rounded-lg border border-slate-800 bg-slate-900/50 px-3 py-2.5 cursor-pointer hover:border-cyan-500/40 transition">
+                <input
+                  type="checkbox"
+                  checked={autoOnlineImages}
+                  onChange={(e) => setAutoOnlineImages(e.target.checked)}
+                  className="mt-0.5 accent-cyan-400"
+                />
+                <span className="text-xs text-slate-300 leading-5">
+                  <strong className="text-cyan-300 font-semibold">自動線上搜尋技術參考圖（全場景）</strong>
+                  <span className="block text-[11px] text-slate-400">
+                    生成後自動檢查 Wikimedia Commons 開放授權技術圖表（協定時序、架構、頻譜等）並快取至本機供 Remotion 渲染；已有比喻動畫的場景不受影響。
+                  </span>
+                </span>
               </label>
-              <textarea
-                rows={3}
-                value={researchText}
-                onChange={(e) => setResearchText(e.target.value)}
-                placeholder="可貼上關鍵規格、量測數據或想強調的工程重點；留空將完全由 LLM 依主題規劃..."
-                className="w-full px-3.5 py-2.5 rounded-lg bg-slate-900 border border-slate-700 text-sm text-white placeholder:text-slate-500 focus:outline-none focus:border-cyan-400"
-              />
             </div>
           )}
 
@@ -1418,9 +1465,10 @@ export const SourceWizardModal: React.FC<SourceWizardModalProps> = ({
                         <div className="text-emerald-400">已由伺服器端 .env 安全載入</div>
                       </div>
                       <div className="px-2.5 py-1.5 rounded bg-slate-950/70 border border-slate-800">
-                        <div className="text-[10px] text-slate-500 mb-0.5">GNAI_MODEL (.env)</div>
-                        <div className="text-slate-300 font-mono">
-                          {envLlmStatus.model || DEFAULT_GNAI_CONFIG.model}
+                        <div className="text-[10px] text-slate-500 mb-0.5">分層模型路由 (.env)</div>
+                        <div className="text-slate-300 font-mono text-[11px] leading-snug">
+                          <div>規劃/比喻: {envLlmStatus.planningModel || 'claude-opus-5-5'}</div>
+                          <div>校對/微調: {envLlmStatus.fastModel || envLlmStatus.model || DEFAULT_GNAI_CONFIG.model}</div>
                         </div>
                       </div>
                     </div>
@@ -1487,7 +1535,7 @@ export const SourceWizardModal: React.FC<SourceWizardModalProps> = ({
             <label className="block text-xs font-semibold uppercase tracking-wider text-slate-400">
               5. 預設 TTS 語音合成引擎與聲線
             </label>
-            <div className="grid grid-cols-2 gap-3">
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
               <button
                 type="button"
                 onClick={() => setTtsProvider('openformosa')}
@@ -1497,9 +1545,9 @@ export const SourceWizardModal: React.FC<SourceWizardModalProps> = ({
                     : 'border-slate-800 bg-slate-900/60 hover:border-slate-700'
                 }`}
               >
-                <div className="text-sm font-bold text-white">OpenFormosa TTS (預設)</div>
+                <div className="text-sm font-bold text-white">OpenFormosa TTS</div>
                 <div className="text-xs text-slate-400 mt-0.5">
-                  openformosa.com • 台灣繁中/英文雙語技術名詞最佳化
+                  BlueMagpie-TTS • 台灣繁中/英文雙語技術名詞最佳化
                 </div>
               </button>
               <button
@@ -1511,9 +1559,23 @@ export const SourceWizardModal: React.FC<SourceWizardModalProps> = ({
                     : 'border-slate-800 bg-slate-900/60 hover:border-slate-700'
                 }`}
               >
-                <div className="text-sm font-bold text-white">Ming-3.0-TTS (預設)</div>
+                <div className="text-sm font-bold text-white">Ming-3.0-TTS</div>
                 <div className="text-xs text-slate-400 mt-0.5">
                   inclusionAI/Ming-3.0-tts • 支援本地推論與多語氣控制
+                </div>
+              </button>
+              <button
+                type="button"
+                onClick={() => setTtsProvider('omnivoice')}
+                className={`p-3 rounded-xl border text-left transition ${
+                  ttsProvider === 'omnivoice'
+                    ? 'border-cyan-400 bg-cyan-500/10'
+                    : 'border-slate-800 bg-slate-900/60 hover:border-slate-700'
+                }`}
+              >
+                <div className="text-sm font-bold text-white">OmniVoice (開源)</div>
+                <div className="text-xs text-slate-400 mt-0.5">
+                  k2-fsa/OmniVoice • 支援 600+ 語言與零樣本聲音複製
                 </div>
               </button>
             </div>
@@ -1545,7 +1607,7 @@ export const SourceWizardModal: React.FC<SourceWizardModalProps> = ({
                 </option>
                 {voiceProfiles.map((p) => {
                   const tag = p.provider
-                    ? ` (${p.provider === 'ming-3.0' ? 'Ming-3.0' : 'OpenFormosa'}${p.trainingStatus === 'trained' ? ' · 已訓練' : ''})`
+                    ? ` (${p.provider === 'ming-3.0' ? 'Ming-3.0' : p.provider === 'omnivoice' ? 'OmniVoice' : 'OpenFormosa'}${p.trainingStatus === 'trained' ? ' · 已訓練' : ''})`
                     : '';
                   return (
                     <option key={p.id} value={p.fileName}>

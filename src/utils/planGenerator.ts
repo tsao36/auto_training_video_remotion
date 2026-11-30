@@ -253,7 +253,12 @@ export function buildPlanFromSource(params: {
   defaultTtsProvider: TtsProvider;
 }): TrainingProject {
   const meta = DOMAIN_META[params.domain];
-  const voiceId = params.defaultTtsProvider === 'ming-3.0' ? 'ming-tech-zh-en' : 'formosa-pro-tw';
+  const voiceId =
+    params.defaultTtsProvider === 'ming-3.0'
+      ? 'ming-tech-zh-en'
+      : params.defaultTtsProvider === 'omnivoice'
+      ? 'default'
+      : 'formosa-pro-tw';
 
   let baseSections: { title: string; body: string; notes?: string }[] = [];
 

@@ -128,9 +128,10 @@ export function alignCaptionsToSilences(
 
     if (nextAnchorIdx < boundaryCount) {
       const silence = matched[nextAnchorIdx]!;
+      const boundarySec = Math.min(durationSec, silence.startSec);
       boundaries[nextAnchorIdx] = {
-        endOfPrev: Math.min(durationSec, silence.startSec),
-        startOfNext: Math.min(durationSec, silence.endSec),
+        endOfPrev: boundarySec,
+        startOfNext: boundarySec,
       };
       anchorStartSec = boundaries[nextAnchorIdx].startOfNext;
     }

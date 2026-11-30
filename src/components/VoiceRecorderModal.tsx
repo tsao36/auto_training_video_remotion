@@ -218,6 +218,7 @@ export const VoiceRecorderModal: React.FC<VoiceRecorderModalProps> = ({
                   >
                     <option value="openformosa">OpenFormosa</option>
                     <option value="ming-3.0">Ming-3.0-TTS</option>
+                    <option value="omnivoice">OmniVoice</option>
                   </select>
                 </div>
               </div>

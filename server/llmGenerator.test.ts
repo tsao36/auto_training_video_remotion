@@ -1,12 +1,18 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { SceneSpec } from '../src/types/training';
 import {
+  enforceSemanticTemplateCompatibility,
+  ensureCourseStructure,
   generateVideoPlanWithLlm,
   getEnvLlmStatus,
+  hasMatchingDiagramData,
   inferEffectFromScriptAndTemplate,
   inferTemplateFromScript,
   regenerateSceneWithLlm,
+  resolveLlmConfig,
   resolveTrainingDomain,
+  reviewProjectMetaphorsWithLlm,
+  splitOverlongScenesForLongForm,
 } from './llmGenerator';
 
 const ORIGINAL_ENV = {
@@ -188,7 +194,9 @@ describe('llmGenerator', () => {
     const total = result.scenes.reduce((sum, s) => sum + s.durationSeconds, 0);
     expect(result.mode).toBe('llm');
     expect(result.title).toBe('TCP Latency Course');
-    expect(result.scenes).toHaveLength(2);
+    expect(result.scenes[0].template).toBe('title-hero');
+    expect(result.scenes.at(-1)?.template).toBe('summary-takeaways');
+    expect(result.scenes.length).toBeGreaterThanOrEqual(3);
     expect(total).toBe(120);
   });
 
@@ -269,10 +277,637 @@ describe('llmGenerator', () => {
     expect(result.videoTheme).toBe('aurora-flow');
     expect(result.videoThemeSource).toBe('llm');
     expect(result.videoThemeReason).toContain('資料極光');
-    expect(result.scenes[0].template).toBe('element-composed');
-    expect(result.scenes[0].remotionPrimitives).toContain('device-mockup-zoom');
-    expect(result.scenes[0].remotionPrimitives).toContain('aurora-bg');
+    expect(result.scenes[0].template).toBe('title-hero');
     expect(result.scenes[1].template).toBe('element-composed');
-    expect(result.scenes[1].remotionPrimitives).toContain('code-reveal');
+    expect(result.scenes[1].remotionPrimitives).toContain('device-mockup-zoom');
+    expect(result.scenes[1].remotionPrimitives).toContain('aurora-bg');
+    expect(result.scenes[2].template).toBe('element-composed');
+    expect(result.scenes[2].remotionPrimitives).toContain('code-reveal');
+    expect(result.scenes.at(-1)?.template).toBe('summary-takeaways');
+  });
+
+  it('auto-promotes analogy transcripts like EAPOL door lock into element-composed lock-and-key metaphorScene', async () => {
+    clearLlmEnv();
+    let callCount = 0;
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => {
+        callCount += 1;
+        if (callCount === 1) {
+          return new Response(
+            JSON.stringify({
+              choices: [
+                {
+                  message: {
+                    content: JSON.stringify({
+                      title: 'Wi-Fi EAPOL 門禁實戰',
+                      subtitle: '金鑰驗證入門',
+                      videoTheme: 'aurora-flow',
+                      scenes: [
+                        {
+                          title: 'EAPOL 門禁觀念',
+                          subtitle: '安全入場驗證',
+                          durationSeconds: 10,
+                          template: 'architecture-flow',
+                          effect: 'cascade-reveal',
+                          keyPoints: ['EAPOL 門禁', '正確金鑰', '連線失敗定位'],
+                          script: '想像你家門鎖。EAPOL 就像門口的門禁對話，確定是正確的金鑰再給入場權。學會它能快速定位連線失敗原因。',
+                        },
+                      ],
+                    }),
+                  },
+                },
+              ],
+            }),
+            { status: 200, headers: { 'content-type': 'application/json' } }
+          );
+        }
+        return new Response(
+          JSON.stringify({ choices: [{ message: { content: JSON.stringify({ changes: [] }) } }] }),
+          { status: 200, headers: { 'content-type': 'application/json' } }
+        );
+      })
+    );
+
+    const result = await generateVideoPlanWithLlm({
+      topic: 'Wi-Fi EAPOL 4-Way Handshake',
+      durationSeconds: 30,
+      domain: 'auto',
+      videoTheme: 'auto',
+      language: 'zh-TW',
+      llmConfig: {
+        provider: 'openai-compatible',
+        baseUrl: 'https://api.example.com/v1',
+        apiKey: 'unit-test-key',
+        model: 'test-model',
+      },
+    });
+
+    expect(result.scenes[0].template).toBe('title-hero');
+    const metaphorScene = result.scenes.find((s) => s.title === 'EAPOL 門禁觀念');
+    expect(metaphorScene?.template).toBe('element-composed');
+    expect(metaphorScene?.diagramData?.metaphorScene?.mode).toBe('preset');
+    expect(metaphorScene?.diagramData?.metaphorScene?.preset).toBe('lock-and-key');
+    expect(metaphorScene?.diagramData?.metaphorScene?.outcome).toBe('unlock');
+    expect(result.scenes.at(-1)?.template).toBe('summary-takeaways');
+  });
+
+  it('reviews all project scenes to deduplicate presets and upgrade metaphor scenes', async () => {
+    clearLlmEnv();
+    const scenes: SceneSpec[] = [
+      makeScene({
+        id: 's1',
+        index: 0,
+        title: '比喻：門鎖與金鑰',
+        template: 'element-composed',
+        script: '把 EAPOL 想成門鎖，正確金鑰才能解鎖。',
+        diagramData: {
+          metaphorScene: { mode: 'preset', preset: 'lock-and-key', subjectLabel: 'AP(鎖)', actorLabel: 'PTK(金鑰)' },
+        },
+      }),
+      makeScene({
+        id: 's2',
+        index: 1,
+        title: '比喻：雙層金鑰衍生',
+        template: 'element-composed',
+        script: 'PMK 是主鑰，混入 Nonce 衍生出臨時子鑰 PTK。',
+        diagramData: {
+          metaphorScene: { mode: 'preset', preset: 'lock-and-key', subjectLabel: 'PMK(大鑰)', actorLabel: 'Nonce' },
+        },
+      }),
+      makeScene({
+        id: 's3',
+        index: 2,
+        title: '比喻：濾波防護盾',
+        template: 'architecture-flow',
+        script: 'RF 濾波器就像一層盾牌濾網，擋掉雜訊干擾。',
+      }),
+    ];
+
+    const reviewed = await reviewProjectMetaphorsWithLlm({
+      topic: 'Wi-Fi EAPOL',
+      scenes,
+      language: 'zh-TW',
+    });
+
+    expect(reviewed.scenes[0].diagramData?.metaphorScene?.preset).toBe('lock-and-key');
+    expect(reviewed.scenes[1].diagramData?.metaphorScene?.preset).toBe('key-derivation');
+    expect(reviewed.scenes[2].template).toBe('element-composed');
+    expect(reviewed.scenes[2].diagramData?.metaphorScene?.preset).toBe('shield-filter');
+    expect(reviewed.upgradedScenes).toHaveLength(2);
+  });
+
+  it('always ensures teaching scenes explain the technical term first then add a contextual day-to-day metaphor while preserving specialized diagrams', async () => {
+    clearLlmEnv();
+    let callCount = 0;
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => {
+        callCount += 1;
+        if (callCount === 1) {
+          return new Response(
+            JSON.stringify({
+              choices: [
+                {
+                  message: {
+                    content: JSON.stringify({
+                      title: 'Wi-Fi 7 MLO & EAPOL',
+                      subtitle: 'Technical + Everyday Metaphor',
+                      videoTheme: 'signal-grid',
+                      scenes: [
+                        {
+                          title: '課程導覽',
+                          subtitle: 'Overview',
+                          durationSeconds: 10,
+                          template: 'title-hero',
+                          effect: 'zoom-focus',
+                          keyPoints: ['EAPOL', 'MLO'],
+                          script: '本課程介紹 Wi-Fi 7 安全與多鏈路核心技術。',
+                        },
+                        {
+                          title: 'OFDMA 副載波配置',
+                          subtitle: 'Spectrum Allocation',
+                          durationSeconds: 10,
+                          template: 'ofdm-spectrum',
+                          effect: 'sweep-scan',
+                          keyPoints: ['OFDMA', 'RU 分配'],
+                          script: 'OFDMA 將頻寬切分為多個 RU 資源單位，讓多裝置同時傳輸。',
+                        },
+                        {
+                          title: 'EAPOL 門禁驗證',
+                          subtitle: 'Access Control',
+                          durationSeconds: 10,
+                          template: 'architecture-flow',
+                          effect: 'signal-pulse',
+                          keyPoints: ['EAPOL', 'PTK'],
+                          script: 'EAPOL 負責在鏈路建立前完成身分與金鑰驗證。',
+                        },
+                      ],
+                    }),
+                  },
+                },
+              ],
+            }),
+            { status: 200, headers: { 'content-type': 'application/json' } }
+          );
+        }
+        return new Response(
+          JSON.stringify({ choices: [{ message: { content: JSON.stringify({ changes: [] }) } }] }),
+          { status: 200, headers: { 'content-type': 'application/json' } }
+        );
+      })
+    );
+
+    const result = await generateVideoPlanWithLlm({
+      topic: 'Wi-Fi 7 MLO & EAPOL',
+      durationSeconds: 30,
+      domain: 'auto',
+      videoTheme: 'auto',
+      language: 'zh-TW',
+      llmConfig: {
+        provider: 'openai-compatible',
+        baseUrl: 'https://api.example.com/v1',
+        apiKey: 'unit-test-key',
+        model: 'test-model',
+      },
+    });
+
+    // Scene 2: specialized diagram preserved + technical explanation first + everyday metaphor appended second
+    expect(result.scenes[1].template).toBe('ofdm-spectrum');
+    expect(result.scenes[1].script.startsWith('OFDMA 將頻寬切分為多個 RU 資源單位')).toBe(true);
+    expect(result.scenes[1].script).toMatch(/就像|好比|想像/);
+
+    // Scene 3: generic architecture-flow promoted to element-composed lock-and-key metaphor + technical-first script
+    expect(result.scenes[2].script.startsWith('EAPOL 負責在鏈路建立前完成身分與金鑰驗證')).toBe(true);
+    expect(result.scenes[2].script).toMatch(/就像|好比|想像/);
+    expect(result.scenes[2].template).toBe('element-composed');
+    expect(result.scenes[2].diagramData?.metaphorScene?.preset).toBe('lock-and-key');
+  });
+
+  it('splits overlong scenes in 20-minute courses into crisp technical + metaphor parts', () => {
+    const mockScenes = Array.from({ length: 60 }, (_, idx) => ({
+      title: idx === 0 ? '課程封面' : idx === 59 ? '重點總結' : `章節 ${idx}`,
+      subtitle: 'WI-FI 7',
+      durationSeconds: 20,
+      template: (idx === 0 ? 'title-hero' : idx === 59 ? 'summary-takeaways' : 'architecture-flow') as SceneSpec['template'],
+      effect: 'signal-pulse' as const,
+      visualDescription: 'desc',
+      keyPoints: ['技術重點', '生活比喻'],
+      script: 'MLO 讓裝置同時使用多頻段傳輸。這就像把單線道拓寬成多線道高速公路，降低塞車延遲。',
+    }));
+
+    const expanded = splitOverlongScenesForLongForm(mockScenes, 1200);
+    const total = expanded.reduce((sum, s) => sum + s.durationSeconds, 0);
+    const avg = total / expanded.length;
+
+    expect(expanded.length).toBeGreaterThan(90);
+    expect(total).toBe(1200);
+    expect(avg).toBeLessThanOrEqual(11);
+    expect(expanded[1].script).toContain('MLO 讓裝置同時使用多頻段傳輸');
+    expect(expanded[2].script).toContain('高速公路');
+  });
+
+  it('enforces cover page, chapter-divider transition pages, and conclusion page systematically', () => {
+    const flatScenes = Array.from({ length: 10 }, (_, idx) => ({
+      title: `技術單元 ${idx + 1}`,
+      subtitle: 'WI-FI 7',
+      durationSeconds: 10,
+      template: 'architecture-flow' as SceneSpec['template'],
+      effect: 'signal-pulse' as const,
+      visualDescription: 'desc',
+      keyPoints: ['重點一', '重點二'],
+      script: '技術解說內容。這就像日常生活中的例子。',
+    }));
+
+    const structured = ensureCourseStructure(flatScenes, {
+      topic: 'Wi-Fi 7 MLO 實戰',
+      targetSeconds: 300,
+      audience: 'Entry level engineer',
+      language: 'zh-TW',
+    });
+
+    expect(structured[0].template).toBe('title-hero');
+    expect(structured[0].diagramData?.chapterList?.length).toBeGreaterThanOrEqual(2);
+    expect(structured[0].diagramData?.courseDurationLabel).toContain('5');
+    expect(structured[structured.length - 1].template).toBe('summary-takeaways');
+    expect(structured[structured.length - 1].diagramData?.nextStepText).toBeTruthy();
+
+    const dividers = structured.filter((s) => s.template === 'chapter-divider');
+    expect(dividers.length).toBeGreaterThanOrEqual(2);
+    expect(dividers[0].diagramData?.chapterNumber).toBe(1);
+    expect(dividers[0].diagramData?.totalChapters).toBe(dividers.length);
+  });
+
+  it('guards physical-signal and RF templates against unrelated cryptography or checklist content', () => {
+    expect(
+      enforceSemanticTemplateCompatibility(
+        'signal-waveform',
+        'Nonce 與熵的重要性 ANonce 與 SNonce 為 32 bytes 隨機數，重複會破壞密鑰安全性。'
+      )
+    ).not.toBe('signal-waveform');
+
+    expect(
+      enforceSemanticTemplateCompatibility(
+        'signal-waveform',
+        '使用示波器量測 100MHz REFCLK 時脈抖動與電源壓降漣波'
+      )
+    ).toBe('signal-waveform');
+
+    expect(
+      enforceSemanticTemplateCompatibility(
+        'packet-simulator',
+        '最佳實務建議：啟用 802.11r、禁止重複安裝金鑰並監控重傳率'
+      )
+    ).not.toBe('packet-simulator');
+
+    expect(
+      hasMatchingDiagramData('comparison-matrix', {
+        comparisonHeaders: ['建議', '優先'],
+        comparisonRows: [{ metric: '802.11r', optionA: '高', optionB: '低延遲', highlight: 'A' }],
+      })
+    ).toBe(true);
+    expect(
+      hasMatchingDiagramData('packet-simulator', {
+        comparisonHeaders: ['建議', '優先'],
+        comparisonRows: [{ metric: '802.11r', optionA: '高', optionB: '低延遲', highlight: 'A' }],
+      })
+    ).toBe(false);
+  });
+
+  it('prevents non-waveform scenes from receiving signal-waveform or packet-simulator during plan generation', async () => {
+    clearLlmEnv();
+    let fetchCalls = 0;
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => {
+        fetchCalls += 1;
+        if (fetchCalls > 1) {
+          return new Response(
+            JSON.stringify({
+              choices: [{ message: { content: JSON.stringify({}) } }],
+            }),
+            { status: 200, headers: { 'content-type': 'application/json' } }
+          );
+        }
+        return new Response(
+          JSON.stringify({
+            choices: [
+              {
+                message: {
+                  content: JSON.stringify({
+                    title: 'EAPOL 4-Way Handshake',
+                    subtitle: 'Security Essentials',
+                    scenes: [
+                      {
+                        title: 'EAPOL 封面',
+                        subtitle: 'Overview',
+                        durationSeconds: 6,
+                        template: 'title-hero',
+                        effect: 'cascade-reveal',
+                        keyPoints: ['4-Way Handshake'],
+                        script: '介紹 EAPOL 四次握手的核心安全流程。',
+                      },
+                      {
+                        title: 'Nonce 與熵的重要性',
+                        subtitle: 'ANonce / SNonce',
+                        durationSeconds: 8,
+                        template: 'signal-waveform',
+                        effect: 'sweep-scan',
+                        visualDescription: '以 signal-waveform 顯示 ANonce 與 SNonce',
+                        keyPoints: ['ANonce / SNonce', '隨機性'],
+                        script: '技術：ANonce 與 SNonce 為 32 bytes 隨機數，提供每次握手獨特性。想像：每次交易都帶不同的紙條。',
+                        diagramData: {
+                          waveformChannels: [{ label: 'ANonce', color: '#0fb', type: 'data' }],
+                          visualCaption: 'Nonce 隨機性',
+                        },
+                      },
+                      {
+                        title: '漫遊比較',
+                        subtitle: '802.11r vs Full',
+                        durationSeconds: 8,
+                        template: 'comparison-matrix',
+                        effect: 'zoom-focus',
+                        keyPoints: ['802.11r'],
+                        script: '技術：比較完整 4-Way 與 802.11r 快速漫遊差異。想像：像一般通關與快速通關。',
+                        diagramData: {
+                          comparisonHeaders: ['802.11r', 'Full'],
+                          comparisonRows: [{ metric: '延遲', optionA: '低', optionB: '高', highlight: 'A' }],
+                        },
+                      },
+                      {
+                        title: '排查清單',
+                        subtitle: 'Checklist',
+                        durationSeconds: 8,
+                        template: 'debug-checklist',
+                        effect: 'cascade-reveal',
+                        keyPoints: ['檢查 MIC'],
+                        script: '技術：逐項確認金鑰與 MIC 驗證結果。想像：像起飛前的機師檢查表。',
+                      },
+                      {
+                        title: '日誌判讀',
+                        subtitle: 'Logs',
+                        durationSeconds: 8,
+                        template: 'code-log',
+                        effect: 'sweep-scan',
+                        keyPoints: ['EAPOL timeout'],
+                        script: '技術：檢查驅動日誌中的逾時紀錄。想像：像翻閱黑盒子紀錄。',
+                        diagramData: {
+                          codeLanguage: 'log',
+                          codeTitle: 'hostapd.log',
+                          codeLines: [{ lineNo: 1, text: 'EAPOL-Key timeout', level: 'error' }],
+                        },
+                      },
+                      {
+                        title: '最佳實務建議',
+                        subtitle: '部署與韌性強化',
+                        durationSeconds: 8,
+                        template: 'comparison-matrix',
+                        effect: 'zoom-focus',
+                        keyPoints: ['802.11r', '禁止重複安裝'],
+                        script: '技術：啟用 802.11r、禁止重複安裝金鑰並監控重傳率。想像：像為建築加裝防火門與定期巡檢。',
+                        diagramData: {
+                          comparisonHeaders: ['建議', '優先'],
+                          comparisonRows: [
+                            { metric: '啟用 802.11r', optionA: '高優先', optionB: '降低漫遊延遲', highlight: 'A' },
+                            { metric: '禁止重裝 PTK', optionA: '高優先', optionB: '防止 KRACK', highlight: 'A' },
+                          ],
+                        },
+                      },
+                      {
+                        title: '總結要點',
+                        subtitle: 'Takeaways',
+                        durationSeconds: 6,
+                        template: 'summary-takeaways',
+                        effect: 'zoom-focus',
+                        keyPoints: ['核對金鑰材料', '檢查 Nonce', '設定重試'],
+                        script: '三個核心要點總結。',
+                        diagramData: { nextStepText: '使用 Wireshark 實作驗證' },
+                      },
+                    ],
+                  }),
+                },
+              },
+            ],
+          }),
+          { status: 200, headers: { 'content-type': 'application/json' } }
+        );
+      })
+    );
+
+    const result = await generateVideoPlanWithLlm({
+      topic: 'EAPOL 4-Way Handshake',
+      durationSeconds: 60,
+      domain: 'debug-logic',
+      language: 'zh-TW',
+      llmConfig: {
+        provider: 'openai-compatible',
+        baseUrl: 'https://api.example.com/v1',
+        apiKey: 'unit-test-key',
+        model: 'test-model',
+      },
+    });
+
+    const nonceScene = result.scenes.find(
+      (s) => s.template !== 'chapter-divider' && s.script.includes('ANonce')
+    );
+    expect(nonceScene).toBeDefined();
+    expect(nonceScene?.template).not.toBe('signal-waveform');
+    expect(nonceScene?.diagramData?.waveformChannels).toBeUndefined();
+
+    const bestPracticeScene = result.scenes.find(
+      (s) => s.template !== 'chapter-divider' && s.script.includes('防火門')
+    );
+    expect(bestPracticeScene).toBeDefined();
+    expect(bestPracticeScene?.template).toBe('comparison-matrix');
+    expect(bestPracticeScene?.diagramData?.comparisonRows?.length).toBeGreaterThan(0);
+
+    expect(result.scenes.some((s) => s.template === 'signal-waveform')).toBe(false);
+    expect(result.scenes.some((s) => s.template === 'packet-simulator')).toBe(false);
+  });
+
+  it('applies single-scene natural-language custom-tweak instructions via LLM and smart-fallback', async () => {
+    clearLlmEnv();
+    const fallbackRes = await regenerateSceneWithLlm({
+      topic: 'EAPOL 4-Way Handshake',
+      scene: makeScene({
+        title: '最佳實務建議',
+        keyPoints: ['啟用 802.11r', '禁止重裝金鑰', '監控重傳率'],
+        script: '建議啟用快速漫遊並嚴格驗證重放計數器。',
+      }),
+      action: 'custom-tweak',
+      customPrompt: '改成比較對照表，精簡重點成 2 項',
+      language: 'zh-TW',
+    });
+
+    expect(fallbackRes.mode).toBe('smart-fallback');
+    expect(fallbackRes.scenePatch.template).toBe('comparison-matrix');
+    expect(fallbackRes.scenePatch.keyPoints).toHaveLength(2);
+    expect(fallbackRes.scenePatch.diagramData?.comparisonRows?.length).toBeGreaterThan(0);
+
+    let capturedBody = '';
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (_url, init) => {
+        capturedBody = String(init?.body || '');
+        return new Response(
+          JSON.stringify({
+            choices: [
+              {
+                message: {
+                  content: JSON.stringify({
+                    template: 'protocol-timeline',
+                    effect: 'cascade-reveal',
+                    visualDescription: '依微調指令改為時間軸',
+                    remotionPrimitives: ['state-card'],
+                    keyPoints: ['M1 傳送 ANonce', 'M2 回傳 SNonce'],
+                    script: '技術：M1 與 M2 交換亂數。想像：像雙方各自亮出一次性通關密語。',
+                    diagramData: {
+                      protocolSteps: [
+                        { actor: 'AP', target: 'STA', message: 'ANonce', timing: 'T1' },
+                        { actor: 'STA', target: 'AP', message: 'SNonce', timing: 'T2' },
+                      ],
+                    },
+                  }),
+                },
+              },
+            ],
+          }),
+          { status: 200, headers: { 'content-type': 'application/json' } }
+        );
+      })
+    );
+
+    const llmRes = await regenerateSceneWithLlm({
+      topic: 'EAPOL 4-Way Handshake',
+      scene: makeScene({ title: 'Nonce 交換', script: 'ANonce 與 SNonce 交換流程' }),
+      action: 'custom-tweak',
+      customPrompt: '改用時間軸呈現 M1 與 M2 交換步驟',
+      language: 'zh-TW',
+      llmConfig: {
+        provider: 'openai-compatible',
+        baseUrl: 'https://api.example.com/v1',
+        apiKey: 'unit-test-key',
+        model: 'test-model',
+      },
+    });
+
+    expect(capturedBody).toContain('改用時間軸呈現 M1 與 M2 交換步驟');
+    expect(llmRes.mode).toBe('llm');
+    expect(llmRes.scenePatch.template).toBe('protocol-timeline');
+    expect(llmRes.scenePatch.diagramData?.protocolSteps).toHaveLength(2);
+  });
+
+  it('routes planning & metaphor tasks to claude-opus-5-5 and terminology/single-scene tweaks to gpt-5-mini', async () => {
+    clearLlmEnv();
+    process.env.GNAI_TOKEN = 'env-test-token';
+    process.env.GNAI_MODEL = 'gpt-5-mini';
+
+    expect(resolveLlmConfig(undefined, 'planning').model).toBe('claude-opus-5-5');
+    expect(resolveLlmConfig(undefined, 'fast').model).toBe('gpt-5-mini');
+    expect(
+      resolveLlmConfig({ provider: 'intel-gnai', apiKey: '', model: 'gpt-5-mini' }, 'planning').model
+    ).toBe('claude-opus-5-5');
+
+    const status = getEnvLlmStatus();
+    expect(status.planningModel).toBe('claude-opus-5-5');
+    expect(status.fastModel).toBe('gpt-5-mini');
+
+    const requestedModels: string[] = [];
+    let callCount = 0;
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (_url, init) => {
+        const parsedBody = JSON.parse(String(init?.body || '{}')) as { model?: string };
+        if (parsedBody.model) requestedModels.push(parsedBody.model);
+        callCount += 1;
+        if (callCount === 1) {
+          return new Response(
+            JSON.stringify({
+              choices: [
+                {
+                  message: {
+                    content: JSON.stringify({
+                      title: 'PCIe Training',
+                      subtitle: 'Tiered Models',
+                      scenes: [
+                        {
+                          title: '封面',
+                          subtitle: 'Overview',
+                          durationSeconds: 6,
+                          template: 'title-hero',
+                          effect: 'cascade-reveal',
+                          keyPoints: ['PCIe'],
+                          script: '介紹 PCIe 基本概念。',
+                        },
+                        {
+                          title: '鏈路訓練',
+                          subtitle: 'LTSSM',
+                          durationSeconds: 8,
+                          template: 'state-machine',
+                          effect: 'cascade-reveal',
+                          keyPoints: ['Detect', 'Polling'],
+                          script: '技術：LTSSM 依序完成鏈路訓練。想像：像雙方握手確認訊號速率。',
+                          diagramData: {
+                            stateNodes: [
+                              { id: 'a', label: 'Detect', status: 'normal' },
+                              { id: 'b', label: 'L0', status: 'success' },
+                            ],
+                            stateTransitions: [{ from: 'a', to: 'b', trigger: 'OK' }],
+                          },
+                        },
+                        {
+                          title: '總結',
+                          subtitle: 'Summary',
+                          durationSeconds: 6,
+                          template: 'summary-takeaways',
+                          effect: 'zoom-focus',
+                          keyPoints: ['重點一', '重點二', '重點三'],
+                          script: '總結三個重點。',
+                        },
+                      ],
+                    }),
+                  },
+                },
+              ],
+            }),
+            { status: 200, headers: { 'content-type': 'application/json' } }
+          );
+        }
+        return new Response(
+          JSON.stringify({
+            choices: [{ message: { content: JSON.stringify({ upgrades: [] }) } }],
+          }),
+          { status: 200, headers: { 'content-type': 'application/json' } }
+        );
+      })
+    );
+
+    const plan = await generateVideoPlanWithLlm({
+      topic: 'PCIe LTSSM',
+      durationSeconds: 30,
+      domain: 'debug-logic',
+      language: 'zh-TW',
+    });
+    // Call 1: master plan (planning tier -> claude-opus-5-5), Call 2: regional terminology check (fast tier -> gpt-5-mini)
+    expect(requestedModels[0]).toBe('claude-opus-5-5');
+    expect(requestedModels[1]).toBe('gpt-5-mini');
+
+    requestedModels.length = 0;
+    await reviewProjectMetaphorsWithLlm({
+      topic: 'PCIe LTSSM',
+      scenes: plan.scenes,
+      language: 'zh-TW',
+    });
+    expect(requestedModels[0]).toBe('claude-opus-5-5');
+
+    requestedModels.length = 0;
+    await regenerateSceneWithLlm({
+      topic: 'PCIe LTSSM',
+      scene: makeScene({ title: 'LTSSM', script: '檢查狀態機轉換' }),
+      action: 'custom-tweak',
+      customPrompt: '精簡重點',
+      language: 'zh-TW',
+    });
+    expect(requestedModels[0]).toBe('gpt-5-mini');
   });
 });

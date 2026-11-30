@@ -53,6 +53,8 @@ interface CliOptions {
   duration: number;
   language: ContentLanguage;
   tts: TtsProvider;
+  odmMode: boolean;
+  audience?: string;
   out?: string;
   skipTts: boolean;
   skipPreviews: boolean;
@@ -95,6 +97,7 @@ function parseArgs(argv: string[]): CliOptions {
     duration: 120,
     language: DEFAULT_CONTENT_LANGUAGE,
     tts: 'openformosa',
+    odmMode: false,
     skipTts: false,
     skipPreviews: false,
     skipRender: false,
@@ -121,7 +124,11 @@ function parseArgs(argv: string[]): CliOptions {
       opts.language = getContentLanguage(argv[++i]).value;
     } else if (arg === '--tts' && argv[i + 1]) {
       const p = argv[++i] as TtsProvider;
-      if (['openformosa', 'ming-3.0', 'browser-fallback'].includes(p)) opts.tts = p;
+      if (['openformosa', 'ming-3.0', 'omnivoice', 'browser-fallback'].includes(p)) opts.tts = p;
+    } else if (arg === '--odm-mode') {
+      opts.odmMode = true;
+    } else if (arg === '--audience' && argv[i + 1]) {
+      opts.audience = argv[++i];
     } else if (arg === '--out' && argv[i + 1]) {
       opts.out = argv[++i];
     } else if (arg === '--skip-tts') {
@@ -247,7 +254,9 @@ function planToProject(
     subtitle: result.subtitle || meta.description,
     language: opts.language,
     topic: extras.topic,
+    odmMode: opts.odmMode,
     domain: result.domain,
+    videoTheme: result.videoTheme,
     targetDurationSeconds: opts.duration,
     fps: VIDEO_FPS,
     width: 1920,
@@ -255,8 +264,17 @@ function planToProject(
     sourceType: extras.sourceType,
     sourceFileName: extras.sourceFileName,
     rawSourceText: extras.rawText,
+    brief: opts.audience
+      ? {
+          audience: opts.audience,
+          objective: `針對 ${opts.audience} 設計的 ${Math.round(opts.duration / 60)} 分鐘精實入門樣本課程`,
+          tone: 'calm-instructional',
+          sourceUrls: [],
+        }
+      : undefined,
     ttsConfig: {
-      defaultProvider: opts.tts === 'ming-3.0' ? 'ming-3.0' : 'openformosa',
+      defaultProvider:
+        opts.tts === 'ming-3.0' ? 'ming-3.0' : opts.tts === 'omnivoice' ? 'omnivoice' : 'openformosa',
       openformosa: {
         baseUrl: 'http://127.0.0.1:8001/v1/tts',
         apiKey: '',
@@ -269,6 +287,12 @@ function planToProject(
         model: 'inclusionAI/Ming-3.0-tts',
         speaker: 'ming-tech-zh-en',
         style: 'professional-training',
+      },
+      omniVoice: {
+        baseUrl: 'http://127.0.0.1:8002/v1/tts',
+        apiKey: '',
+        model: 'k2-fsa/OmniVoice',
+        voice: 'default',
       },
     },
     scenes: result.scenes,
@@ -319,11 +343,20 @@ async function loadOrBuildProject(opts: CliOptions): Promise<TrainingProject> {
       rawText = fs.readFileSync(absInput, 'utf8');
     }
 
-    console.log(`[1/6] 產生課程腳本與 Remotion 場景（主題：${topic}，語言：${opts.language}）...`);
+    console.log(`[1/6] 產生課程腳本與 Remotion 場景（主題：${topic}，語言：${opts.language}，ODM模式：${opts.odmMode ? 'ON' : 'OFF'}）...`);
     const result = await generateVideoPlanWithLlm({
       topic,
       durationSeconds: opts.duration,
       domain: opts.domain,
+      odmMode: opts.odmMode,
+      brief: opts.audience
+        ? {
+            audience: opts.audience,
+            objective: `針對 ${opts.audience} 的 ${Math.round(opts.duration / 60)} 分鐘精簡實戰樣本`,
+            tone: 'calm-instructional',
+            sourceUrls: [],
+          }
+        : undefined,
       rawText,
       pptxSlides,
       defaultTtsProvider: opts.tts,
@@ -343,11 +376,20 @@ async function loadOrBuildProject(opts: CliOptions): Promise<TrainingProject> {
     throw new Error('請提供 --input <檔案> 或 --topic "<主題>"（執行 --help 查看說明）');
   }
 
-  console.log(`[1/6] 依主題產生課程計畫：${opts.topic}（領域：${opts.domain}，時長：${opts.duration}s）...`);
+  console.log(`[1/6] 依主題產生課程計畫：${opts.topic}（領域：${opts.domain}，時長：${opts.duration}s，ODM模式：${opts.odmMode ? 'ON' : 'OFF'}）...`);
   const result = await generateVideoPlanWithLlm({
     topic: opts.topic,
     durationSeconds: opts.duration,
     domain: opts.domain,
+    odmMode: opts.odmMode,
+    brief: opts.audience
+      ? {
+          audience: opts.audience,
+          objective: `針對 ${opts.audience} 設計的 ${Math.round(opts.duration / 60)} 分鐘核心入門樣本，聚焦必學觀念、生活比喻與實務除錯，精準控時不貪多`,
+          tone: 'calm-instructional',
+          sourceUrls: [],
+        }
+      : undefined,
     defaultTtsProvider: opts.tts,
     language: opts.language,
   });

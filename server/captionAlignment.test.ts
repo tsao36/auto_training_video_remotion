@@ -7,22 +7,25 @@ describe('captionAlignment', () => {
     expect(intervals).toEqual([{ startSec: 1.2, endSec: 1.5 }]);
   });
 
-  it('places caption boundaries on measured pauses', () => {
+  it('places caption boundaries on measured pauses without leaving blank gaps', () => {
     const captions = alignCaptionsToSilences('First phrase. Second phrase.', 5, [
       { startSec: 2.1, endSec: 2.4 },
     ]);
     expect(captions[0].endMs).toBe(2100);
-    expect(captions[1].startMs).toBe(2400);
+    expect(captions[1].startMs).toBe(2100);
   });
 
-  it('uses detected pause boundaries when enough phrases and silences exist', () => {
+  it('uses detected pause boundaries without leaving blank subtitle gaps', () => {
     const captions = alignCaptionsToSilences('One. Two. Three.', 9, [
       { startSec: 2.4, endSec: 2.7 },
       { startSec: 5.1, endSec: 5.5 },
     ]);
     expect(captions[0]).toMatchObject({ endMs: 2400 });
-    expect(captions[1]).toMatchObject({ startMs: 2700, endMs: 5100 });
-    expect(captions[2]).toMatchObject({ startMs: 5500, endMs: 9000 });
+    expect(captions[1]).toMatchObject({ startMs: 2400, endMs: 5100 });
+    expect(captions[2]).toMatchObject({ startMs: 5100, endMs: 9000 });
+    for (let index = 1; index < captions.length; index++) {
+      expect(captions[index].startMs).toBe(captions[index - 1].endMs);
+    }
   });
 
   it('falls back to proportional timing without enough pauses', () => {

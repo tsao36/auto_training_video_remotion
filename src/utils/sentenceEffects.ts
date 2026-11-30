@@ -153,6 +153,7 @@ export function analyzeSentencePairEffect(
   // Template-aware default rotation if no explicit keyword matched
   const templateFallback: Record<VisualTemplate, RemotionEffect> = {
     'title-hero': beatIndex === 0 ? 'zoom-focus' : 'cascade-reveal',
+    'chapter-divider': 'cascade-reveal',
     'architecture-flow': beatIndex % 2 === 0 ? 'signal-pulse' : 'zoom-focus',
     'signal-waveform': beatIndex % 2 === 0 ? 'sweep-scan' : 'signal-pulse',
     'protocol-timeline': 'cascade-reveal',
@@ -169,6 +170,8 @@ export function analyzeSentencePairEffect(
     'qam-constellation': beatIndex % 2 === 0 ? 'zoom-focus' : 'glitch-alert',
     'mlo-multilink': beatIndex % 2 === 0 ? 'cascade-reveal' : 'signal-pulse',
     'rf-link-budget': beatIndex % 2 === 0 ? 'cascade-reveal' : 'zoom-focus',
+    'tradeoff-spectrum': beatIndex % 2 === 0 ? 'cascade-reveal' : 'zoom-focus',
+    'golden-quote': 'zoom-focus',
     'element-composed': beatIndex % 2 === 0 ? 'cascade-reveal' : 'zoom-focus',
     'summary-takeaways': beatIndex === 0 ? 'cascade-reveal' : 'zoom-focus',
     'pptx-slide': 'zoom-focus',

@@ -1,9 +1,9 @@
 export const COMPOSITION_WIDTH = 1920;
 export const COMPOSITION_HEIGHT = 1080;
-export const CAPTION_BAND_HEIGHT = 176;
-export const SCENE_STAGE_SCALE = 0.82;
-export const SCENE_STAGE_LEFT = 173;
-export const SCENE_STAGE_TOP = 8;
+export const CAPTION_BAND_HEIGHT = 152;
+export const SCENE_STAGE_SCALE = 0.855;
+export const SCENE_STAGE_LEFT = 139;
+export const SCENE_STAGE_TOP = 4;
 export const SCENE_STAGE_WIDTH = COMPOSITION_WIDTH;
 export const SCENE_STAGE_HEIGHT = COMPOSITION_HEIGHT;
 
@@ -32,6 +32,7 @@ export const FULL_VIEWPORT_PRIMITIVE_IDS = new Set([
 
 export const STRUCTURED_DIAGRAM_TEMPLATES = new Set([
   'title-hero',
+  'chapter-divider',
   'architecture-flow',
   'signal-waveform',
   'protocol-timeline',
@@ -48,6 +49,8 @@ export const STRUCTURED_DIAGRAM_TEMPLATES = new Set([
   'qam-constellation',
   'mlo-multilink',
   'rf-link-budget',
+  'tradeoff-spectrum',
+  'golden-quote',
   'summary-takeaways',
   'pptx-slide',
 ]);

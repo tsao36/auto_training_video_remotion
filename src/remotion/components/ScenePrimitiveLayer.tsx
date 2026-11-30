@@ -93,7 +93,10 @@ export const ScenePrimitiveLayer: React.FC<ScenePrimitiveLayerProps> = ({
   const metric = firstNumericMetric(scene);
   const renderPlan = getPrimitiveRenderPlan(scene.remotionPrimitives, frame, sceneFrames);
   const persistentIds = new Set(renderPlan.persistentIds);
-  const isDiagramScene = isStructuredDiagramTemplate(scene.template);
+  const isDiagramScene =
+    isStructuredDiagramTemplate(scene.template) ||
+    Boolean(scene.diagramData?.metaphorScene) ||
+    Boolean(scene.diagramData?.referenceImage?.localUrl);
   const show = (id: string) => persistentIds.has(id) || renderPlan.activeForegroundId === id;
   const showOverlay = (id: string) => !isDiagramScene && show(id);
 

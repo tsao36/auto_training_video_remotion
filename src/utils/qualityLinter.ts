@@ -8,6 +8,7 @@ import {
   VisualTemplate,
 } from '../types/training';
 import { collectSceneTextForTermCheck, findRegionalTermMatches } from './regionalTerms';
+import { detectMetaphorScriptMismatch, validateMetaphorScene } from './metaphorInference';
 import {
   isFullViewportPrimitive,
   isStructuredDiagramTemplate,
@@ -15,6 +16,7 @@ import {
 
 const INTERNAL_TEMPLATE_IDS: ReadonlySet<string> = new Set<VisualTemplate>([
   'title-hero',
+  'chapter-divider',
   'architecture-flow',
   'signal-waveform',
   'protocol-timeline',
@@ -25,6 +27,8 @@ const INTERNAL_TEMPLATE_IDS: ReadonlySet<string> = new Set<VisualTemplate>([
   'code-log',
   'kpi-metrics',
   'fault-tree',
+  'tradeoff-spectrum',
+  'golden-quote',
   'element-composed',
   'summary-takeaways',
   'pptx-slide',
@@ -220,6 +224,33 @@ export function evaluateProjectQuality(
             level: 'warning',
             code: 'primitive-occludes-diagram',
             message: `場景 ${sceneNo} 的全畫面元素（${occluding.join('、')}）會覆蓋 ${scene.template} 技術圖表，建議移除以維持畫面清晰。`,
+            sceneIndex: index,
+            sceneId: scene.id,
+          });
+        }
+      }
+
+      if (scene.diagramData?.metaphorScene) {
+        const metaphorIssues = validateMetaphorScene(scene.diagramData.metaphorScene);
+        for (const mi of metaphorIssues) {
+          issues.push({
+            level: mi.level,
+            code: mi.code,
+            message: `場景 ${sceneNo} 視覺隱喻檢查：${mi.message}`,
+            sceneIndex: index,
+            sceneId: scene.id,
+          });
+        }
+        const mismatchReason = detectMetaphorScriptMismatch(
+          scene.diagramData.metaphorScene,
+          scene.script,
+          scene.title
+        );
+        if (mismatchReason) {
+          issues.push({
+            level: 'warning',
+            code: 'metaphor-script-mismatch',
+            message: `場景 ${sceneNo} 圖文不符：${mismatchReason}`,
             sceneIndex: index,
             sceneId: scene.id,
           });

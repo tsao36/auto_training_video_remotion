@@ -20,7 +20,7 @@ export interface ProjectExportManifest {
   };
 }
 
-const LOCAL_ASSET_PREFIXES = ['/audio/', '/music/', '/pptx-media/'] as const;
+const LOCAL_ASSET_PREFIXES = ['/audio/', '/music/', '/pptx-media/', '/reference-images/'] as const;
 
 function collectLocalAssetUrls(value: unknown, found = new Set<string>()): Set<string> {
   if (typeof value === 'string' && LOCAL_ASSET_PREFIXES.some((prefix) => value.startsWith(prefix))) {
@@ -49,6 +49,9 @@ export async function buildProjectExportZip(params: {
       ...project.ttsConfig,
       openformosa: { ...project.ttsConfig.openformosa, apiKey: '' },
       mingTts: { ...project.ttsConfig.mingTts, apiKey: '' },
+      ...(project.ttsConfig.omniVoice
+        ? { omniVoice: { ...project.ttsConfig.omniVoice, apiKey: '' } }
+        : {}),
     },
   };
   const projectJson = JSON.stringify(exportProject, null, 2);
@@ -65,7 +68,13 @@ export async function buildProjectExportZip(params: {
     const response = await fetch(assetUrl);
     if (!response.ok) throw new Error(`Unable to package referenced asset: ${assetUrl}`);
     const blob = await response.blob();
-    const prefix = assetUrl.startsWith('/audio/') ? 'audio' : assetUrl.startsWith('/music/') ? 'music' : 'pptx-media';
+    const prefix = assetUrl.startsWith('/audio/')
+      ? 'audio'
+      : assetUrl.startsWith('/music/')
+      ? 'music'
+      : assetUrl.startsWith('/reference-images/')
+      ? 'reference-images'
+      : 'pptx-media';
     const originalName = assetUrl.split('/').pop() || `asset-${index}`;
     const safeName = originalName.replace(/[^a-zA-Z0-9._-]/g, '_');
     const archivePath = `assets/${prefix}/${String(index + 1).padStart(3, '0')}-${safeName}`;

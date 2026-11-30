@@ -63,8 +63,22 @@ function getCaptionTechnicalTerms(
 }
 
 export function getActiveCaption(captions: Caption[], currentMs: number): Caption | undefined {
-  return captions.find((caption) => currentMs >= caption.startMs && currentMs < caption.endMs)
-    ?? (currentMs === captions.at(-1)?.endMs ? captions.at(-1) : undefined);
+  if (captions.length === 0 || currentMs < captions[0].startMs) return undefined;
+
+  const active = captions.find(
+    (caption) => currentMs >= caption.startMs && currentMs < caption.endMs
+  );
+  if (active) return active;
+
+  // Hold the latest started cue across a short silence or a normalization gap.
+  // This prevents the HUD from falling back to the entire scene script for a
+  // split second and flashing irrelevant fallback text.
+  let previous: Caption | undefined;
+  for (const caption of captions) {
+    if (caption.startMs <= currentMs) previous = caption;
+    else break;
+  }
+  return previous;
 }
 
 export function getTimedTechnicalTerms(
@@ -213,9 +227,10 @@ export function normalizeSceneCaptions(
     return generateCaptionsFromScript(scene.script, durationSeconds);
   }
   const lastEndMs = scene.captions.at(-1)?.endMs ?? 0;
+  let normalized: Caption[];
   if (totalDurationMs > 0 && lastEndMs > 0 && Math.abs(lastEndMs - totalDurationMs) / totalDurationMs > 0.12) {
     const scale = totalDurationMs / lastEndMs;
-    return scene.captions.map((caption, index) => {
+    normalized = scene.captions.map((caption, index) => {
       const startMs = Math.round(caption.startMs * scale);
       const endMs = index === scene.captions!.length - 1
         ? totalDurationMs
@@ -227,8 +242,34 @@ export function normalizeSceneCaptions(
         timestampMs: Math.round((startMs + endMs) / 2),
       };
     });
+  } else {
+    normalized = scene.captions.map((caption) => ({ ...caption }));
   }
-  return scene.captions;
+
+  if (totalDurationMs > 0) {
+    normalized = normalized.map((caption, index) => {
+      const startMs = index === 0 ? 0 : Math.max(0, caption.startMs);
+      const endMs = index === normalized.length - 1
+        ? totalDurationMs
+        : Math.min(normalized[index + 1].startMs, totalDurationMs);
+      return {
+        ...caption,
+        startMs,
+        endMs: Math.max(startMs + 1, endMs),
+        timestampMs: Math.round((startMs + Math.max(startMs + 1, endMs)) / 2),
+      };
+    });
+
+    for (let index = 0; index < normalized.length - 1; index++) {
+      const nextStart = normalized[index + 1].startMs;
+      normalized[index].endMs = Math.max(normalized[index].startMs + 1, nextStart);
+      normalized[index].timestampMs = Math.round(
+        (normalized[index].startMs + normalized[index].endMs) / 2
+      );
+    }
+  }
+
+  return normalized;
 }
 
 export function generateProjectCaptions(scenes: SceneSpec[]): Array<Caption & { sceneId: string }> {

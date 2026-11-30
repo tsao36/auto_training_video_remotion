@@ -4,6 +4,7 @@ export type TechDomain = 'debug-logic' | 'wifi' | 'bluetooth' | 'rf';
 
 export type VisualTemplate =
   | 'title-hero'
+  | 'chapter-divider'
   | 'architecture-flow'
   | 'signal-waveform'
   | 'protocol-timeline'
@@ -20,11 +21,13 @@ export type VisualTemplate =
   | 'qam-constellation'
   | 'mlo-multilink'
   | 'rf-link-budget'
+  | 'tradeoff-spectrum'
+  | 'golden-quote'
   | 'element-composed'
   | 'summary-takeaways'
   | 'pptx-slide';
 
-export type TtsProvider = 'openformosa' | 'ming-3.0' | 'browser-fallback';
+export type TtsProvider = 'openformosa' | 'ming-3.0' | 'omnivoice' | 'browser-fallback';
 
 export const CONTENT_LANGUAGES = [
   {
@@ -215,6 +218,120 @@ export interface RfLinkBudgetStage {
   type: 'tx' | 'gain' | 'loss' | 'rx';
 }
 
+export interface TradeoffSpectrumData {
+  lowLabel: string;
+  lowValue: string;
+  lowIssue: string;
+  optimalLabel: string;
+  optimalValue: string;
+  optimalBenefit: string;
+  highLabel: string;
+  highValue: string;
+  highIssue: string;
+  unitHint?: string;
+}
+
+export interface GoldenQuoteData {
+  eyebrow?: string;
+  quote: string;
+  highlightWords?: string[];
+  subtext?: string;
+}
+
+export type MetaphorPresetId =
+  | 'lock-and-key'
+  | 'key-derivation'
+  | 'highway-lanes'
+  | 'envelope-handshake'
+  | 'traffic-gate'
+  | 'water-pipe-pressure'
+  | 'shield-filter';
+
+export type SvgMotionPrimitiveShape =
+  | 'lock'
+  | 'key'
+  | 'shield'
+  | 'envelope'
+  | 'packet'
+  | 'gate'
+  | 'pipe'
+  | 'node'
+  | 'chip'
+  | 'signal-wave'
+  | 'badge'
+  | 'arrow'
+  | 'rect'
+  | 'circle';
+
+export interface SvgMotionObject {
+  id: string;
+  shape: SvgMotionPrimitiveShape;
+  label?: string;
+  x: number;
+  y: number;
+  width?: number;
+  height?: number;
+  color?: string;
+  anchors?: Record<string, { dx: number; dy: number }>;
+}
+
+export type SvgMotionAction =
+  | 'enter'
+  | 'move-to-anchor'
+  | 'move-by'
+  | 'rotate'
+  | 'scale'
+  | 'pulse'
+  | 'unlock-lift'
+  | 'color-shift';
+
+export interface SvgMotionStep {
+  target: string;
+  action: SvgMotionAction;
+  beat: 0 | 1 | 2;
+  anchor?: string;
+  dx?: number;
+  dy?: number;
+  deg?: number;
+  scale?: number;
+  toColor?: string;
+  caption?: string;
+}
+
+export interface SvgMotionSpec {
+  stageWidth?: number;
+  stageHeight?: number;
+  objects: SvgMotionObject[];
+  steps: SvgMotionStep[];
+  captionBeats?: [string, string?, string?];
+}
+
+export interface MetaphorSceneSpec {
+  mode: 'preset' | 'custom';
+  preset?: MetaphorPresetId;
+  subjectLabel?: string;
+  actorLabel?: string;
+  outcomeLabel?: string;
+  failureLabel?: string;
+  outcome?: 'unlock' | 'reject' | 'flow' | 'compare';
+  beatCaptions?: [string, string?, string?];
+  svgMotionSpec?: SvgMotionSpec;
+}
+
+export interface SceneReferenceImage {
+  localUrl: string;
+  title?: string;
+  caption?: string;
+  sourceUrl?: string;
+  license?: string;
+  attribution?: string;
+  query?: string;
+  sourceType?: 'online-auto' | 'user-upload';
+  width?: number;
+  height?: number;
+  backgroundTone?: 'light' | 'dark';
+}
+
 export interface SceneDiagramData {
   nodes?: DiagramNode[];
   waveformFreqHz?: number;
@@ -227,6 +344,8 @@ export interface SceneDiagramData {
   stateTransitions?: StateMachineTransition[];
   codeLanguage?: string;
   codeTitle?: string;
+  tradeoffSpectrum?: TradeoffSpectrumData;
+  goldenQuote?: GoldenQuoteData;
   codeLines?: CodeLogLine[];
   kpiMetrics?: KpiMetricItem[];
   faultRoot?: string;
@@ -247,6 +366,15 @@ export interface SceneDiagramData {
   mloLinks?: MloLinkLane[];
   rfLinkStages?: RfLinkBudgetStage[];
   rfSensitivityDbm?: number;
+  metaphorScene?: MetaphorSceneSpec;
+  referenceImage?: SceneReferenceImage;
+  chapterNumber?: number;
+  totalChapters?: number;
+  chapterTitle?: string;
+  chapterList?: string[];
+  courseDurationLabel?: string;
+  courseAudienceLabel?: string;
+  nextStepText?: string;
   badgeText?: string;
   highlightNodeIndex?: number;
   faultChannelIndex?: number;
@@ -366,6 +494,7 @@ export interface SceneSpec {
   index: number;
   title: string;
   subtitle: string;
+  chapterTitle?: string;
   domain: TechDomain;
   template: VisualTemplate;
   durationSeconds: number;
@@ -391,7 +520,7 @@ export interface BackgroundMusicConfig {
 }
 
 export interface TtsEngineConfig {
-  defaultProvider: 'openformosa' | 'ming-3.0';
+  defaultProvider: 'openformosa' | 'ming-3.0' | 'omnivoice';
   openformosa: {
     baseUrl: string;
     apiKey: string;
@@ -405,17 +534,23 @@ export interface TtsEngineConfig {
     speaker: string;
     style: string;
   };
+  omniVoice?: {
+    baseUrl: string;
+    apiKey: string;
+    model: string;
+    voice: string;
+  };
   customVoice?: {
     profileId?: string;
     fileName: string;
     name: string;
     durationSec?: number;
-    provider?: 'openformosa' | 'ming-3.0';
+    provider?: 'openformosa' | 'ming-3.0' | 'omnivoice';
     remoteVoiceId?: string;
   };
 }
 
-export type VoiceProfileProvider = 'openformosa' | 'ming-3.0';
+export type VoiceProfileProvider = 'openformosa' | 'ming-3.0' | 'omnivoice';
 export type VoiceProfileTrainingStatus = 'untrained' | 'trained' | 'reference-only' | 'failed';
 
 export interface VoiceProfile {
@@ -626,7 +761,8 @@ export const DOMAIN_META: Record<
 };
 
 export const TEMPLATE_LABELS: Record<VisualTemplate, string> = {
-  'title-hero': '課程開場 Hero',
+  'title-hero': '課程封面頁 (Cover Page)',
+  'chapter-divider': '章節過場頁 (Chapter Transition)',
   'architecture-flow': '系統架構動態流',
   'signal-waveform': '訊號波形與時序',
   'protocol-timeline': '協定互動時間軸',
@@ -641,6 +777,8 @@ export const TEMPLATE_LABELS: Record<VisualTemplate, string> = {
   'ofdm-spectrum': 'OFDM 頻譜與副載波分配',
   'beamforming-array': '相控陣列與波束成形 (Beamforming)',
   'qam-constellation': 'QAM 星座圖與 EVM / SNR 干擾',
+  'tradeoff-spectrum': '極端值對比與甜蜜點光譜 (Sweet Spot)',
+  'golden-quote': '全畫面金句定錨頁 (Golden Rule)',
   'mlo-multilink': 'Wi-Fi 7 MLO 多鏈路聚合時序',
   'rf-link-budget': 'RF 鏈路預算與 SNR 餘裕儀表',
   'element-composed': 'AI 元素自由組合 (Element Composed)',

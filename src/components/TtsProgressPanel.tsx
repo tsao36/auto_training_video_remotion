@@ -59,6 +59,8 @@ export const TtsProgressPanel: React.FC<TtsProgressPanelProps> = ({
   const providerLabel =
     activeGeneratingScene?.scene.tts.provider === 'ming-3.0'
       ? 'Ming-3.0-TTS'
+      : activeGeneratingScene?.scene.tts.provider === 'omnivoice'
+      ? 'OmniVoice'
       : activeGeneratingScene?.scene.tts.provider === 'browser-fallback' || stage.device === 'cloud'
       ? 'Edge TTS'
       : 'BlueMagpie-TTS';

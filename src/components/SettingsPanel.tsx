@@ -117,6 +117,7 @@ export const SettingsPanel: React.FC = () => {
           provider: chosenProvider,
           openformosa: settings.openformosa,
           mingTts: settings.mingTts,
+          omniVoice: settings.omniVoice,
           referenceText: opts?.referenceText,
           language: scriptLanguage,
         });
@@ -145,6 +146,7 @@ export const SettingsPanel: React.FC = () => {
       const updated = await trainVoiceProfile(profile.id, {
         provider,
         openformosa: settings.openformosa,
+        omniVoice: settings.omniVoice,
         mingTts: settings.mingTts,
         referenceText: profile.referenceText,
         language: scriptLanguage,
@@ -175,6 +177,7 @@ export const SettingsPanel: React.FC = () => {
         provider,
         language: scriptLanguage,
         openformosa: settings.openformosa,
+        omniVoice: settings.omniVoice,
         mingTts: settings.mingTts,
       });
       setPreviews((prev) => ({ ...prev, [profile.id]: result }));
@@ -244,8 +247,9 @@ export const SettingsPanel: React.FC = () => {
               onChange={(e) => updateSettings({ defaultProvider: e.target.value as TtsSettings['defaultProvider'] })}
               className={inputCls}
             >
-              <option value="openformosa">OpenFormosa</option>
+              <option value="openformosa">OpenFormosa (BlueMagpie-TTS)</option>
               <option value="ming-3.0">Ming-3.0-TTS</option>
+              <option value="omnivoice">OmniVoice (600+ 語言開源)</option>
             </select>
           </div>
 
@@ -371,6 +375,58 @@ export const SettingsPanel: React.FC = () => {
               </div>
             </div>
           </div>
+
+          <div className="p-3.5 rounded-xl bg-slate-900/80 border border-slate-800 space-y-2.5 md:col-span-2">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2 text-xs font-bold text-emerald-300">
+                <Volume2 className="w-4 h-4" /> OmniVoice (開源 600+ 語言 / 零樣本聲音複製)
+              </div>
+              <span className="text-[10px] text-slate-400">本地或 Colab HTTP 端點</span>
+            </div>
+            <div className="grid gap-2.5 md:grid-cols-2">
+              <div>
+                <label htmlFor="set-ov-url" className={labelCls}>推論伺服器 URL</label>
+                <input
+                  id="set-ov-url"
+                  type="text"
+                  value={settings.omniVoice.baseUrl}
+                  onChange={(e) => updateSettings({ omniVoice: { ...settings.omniVoice, baseUrl: e.target.value } })}
+                  className={inputCls}
+                />
+              </div>
+              <div>
+                <label htmlFor="set-ov-key" className={labelCls}>API Key（選填，本機儲存）</label>
+                <input
+                  id="set-ov-key"
+                  type="password"
+                  autoComplete="off"
+                  value={settings.omniVoice.apiKey}
+                  onChange={(e) => updateSettings({ omniVoice: { ...settings.omniVoice, apiKey: e.target.value } })}
+                  className={inputCls}
+                />
+              </div>
+              <div>
+                <label htmlFor="set-ov-model" className={labelCls}>Model</label>
+                <input
+                  id="set-ov-model"
+                  type="text"
+                  value={settings.omniVoice.model}
+                  onChange={(e) => updateSettings({ omniVoice: { ...settings.omniVoice, model: e.target.value } })}
+                  className={inputCls}
+                />
+              </div>
+              <div>
+                <label htmlFor="set-ov-voice" className={labelCls}>預設聲線 / Voice</label>
+                <input
+                  id="set-ov-voice"
+                  type="text"
+                  value={settings.omniVoice.voice}
+                  onChange={(e) => updateSettings({ omniVoice: { ...settings.omniVoice, voice: e.target.value } })}
+                  className={inputCls}
+                />
+              </div>
+            </div>
+          </div>
         </div>
       </section>
 
@@ -426,6 +482,7 @@ export const SettingsPanel: React.FC = () => {
             >
               <option value="openformosa">OpenFormosa</option>
               <option value="ming-3.0">Ming-3.0-TTS</option>
+              <option value="omnivoice">OmniVoice</option>
             </select>
           </div>
           <button
@@ -561,7 +618,7 @@ export const SettingsPanel: React.FC = () => {
                             <span className="text-sm font-semibold text-slate-100 truncate" title={p.name}>{p.name}</span>
                             {p.provider && (
                               <span className="px-1.5 py-0.5 rounded text-[10px] font-semibold bg-indigo-500/20 text-indigo-200 shrink-0">
-                                {p.provider === 'ming-3.0' ? 'Ming-3.0-TTS' : 'OpenFormosa'}
+                                {p.provider === 'ming-3.0' ? 'Ming-3.0-TTS' : p.provider === 'omnivoice' ? 'OmniVoice' : 'OpenFormosa'}
                               </span>
                             )}
                             {p.trainingStatus === 'trained' && (
@@ -602,7 +659,7 @@ export const SettingsPanel: React.FC = () => {
                           type="button"
                           disabled={isPreviewing || trainingId === p.id}
                           onClick={() => void handlePreviewVoice(p)}
-                          title={`使用 ${previewProvider === 'ming-3.0' ? 'Ming-3.0-TTS' : 'OpenFormosa (BlueMagpie-TTS)'} 以目前測試句合成試聽`}
+                          title={`使用 ${previewProvider === 'ming-3.0' ? 'Ming-3.0-TTS' : previewProvider === 'omnivoice' ? 'OmniVoice' : 'OpenFormosa (BlueMagpie-TTS)'} 以目前測試句合成試聽`}
                           className="px-2 py-1.5 rounded-md text-[11px] font-semibold flex items-center gap-1 border bg-emerald-500/15 border-emerald-500/40 text-emerald-200 hover:bg-emerald-500/25 transition disabled:opacity-50"
                         >
                           {isPreviewing ? (
@@ -616,7 +673,7 @@ export const SettingsPanel: React.FC = () => {
                           type="button"
                           disabled={trainingId === p.id || isPreviewing}
                           onClick={() => void handleTrainExisting(p, trainProvider)}
-                          title={`使用 ${trainProvider === 'ming-3.0' ? 'Ming-3.0-TTS' : 'OpenFormosa'} 訓練此聲線`}
+                          title={`使用 ${trainProvider === 'ming-3.0' ? 'Ming-3.0-TTS' : trainProvider === 'omnivoice' ? 'OmniVoice' : 'OpenFormosa'} 訓練此聲線`}
                           className="px-2 py-1.5 rounded-md text-[11px] font-semibold flex items-center gap-1 border bg-indigo-500/15 border-indigo-500/40 text-indigo-200 hover:bg-indigo-500/25 transition disabled:opacity-50"
                         >
                           {trainingId === p.id ? (
@@ -679,6 +736,8 @@ export const SettingsPanel: React.FC = () => {
                             ? 'OpenFormosa (BlueMagpie-TTS) 合成結果'
                             : preview.mode === 'ming-3.0'
                             ? 'Ming-3.0-TTS 合成結果'
+                            : preview.mode === 'omnivoice'
+                            ? 'OmniVoice 合成結果'
                             : '備援語音（非自訂聲線）'}
                           {preview.durationSec ? ` · ${preview.durationSec.toFixed(1)}s` : ''}
                         </span>

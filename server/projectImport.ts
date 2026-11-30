@@ -143,6 +143,9 @@ export async function importProjectPackage(params: {
         ...rewritten.ttsConfig,
         openformosa: { ...rewritten.ttsConfig.openformosa, apiKey: '' },
         mingTts: { ...rewritten.ttsConfig.mingTts, apiKey: '' },
+        ...(rewritten.ttsConfig.omniVoice
+          ? { omniVoice: { ...rewritten.ttsConfig.omniVoice, apiKey: '' } }
+          : {}),
       },
     };
     return { project: importedProject, assetCount: assetMapping.size };

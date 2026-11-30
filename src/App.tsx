@@ -10,6 +10,7 @@ import {
   FileText,
   GitBranch,
   Film,
+  Image as ImageIcon,
   LayoutGrid,
   Layers,
   Loader2,
@@ -128,6 +129,11 @@ export function App() {
   const [voiceRecorderOpen, setVoiceRecorderOpen] = useState(false);
   const [voiceError, setVoiceError] = useState<string | null>(null);
   const [sceneAiLoading, setSceneAiLoading] = useState<string | null>(null);
+  const [sceneTweakPrompt, setSceneTweakPrompt] = useState('');
+  const [metaphorReviewLoading, setMetaphorReviewLoading] = useState(false);
+  const [onlineImagesLoading, setOnlineImagesLoading] = useState(false);
+  const [uploadingRefImage, setUploadingRefImage] = useState(false);
+  const refImageInputRef = useRef<HTMLInputElement>(null);
   const [projectHistory, setProjectHistory] = useState<TrainingProject[]>([]);
   const [aiNotice, setAiNotice] = useState<string | null>(null);
   const [renderState, setRenderState] = useState<{
@@ -505,10 +511,12 @@ export function App() {
 
   const regenerateSceneWithAi = async (
     idx: number,
-    action: 'sync-visual-to-script' | 'rewrite-script-no-read' | 'regenerate-both'
+    action: 'sync-visual-to-script' | 'rewrite-script-no-read' | 'regenerate-both' | 'custom-tweak',
+    customPrompt?: string
   ) => {
     const scene = project.scenes[idx];
     if (!scene) return;
+    if (action === 'custom-tweak' && !customPrompt?.trim()) return;
     setSceneAiLoading(action);
     setAiNotice(null);
     try {
@@ -519,6 +527,7 @@ export function App() {
           topic: project.topic || project.title,
           scene,
           action,
+          customPrompt: customPrompt?.trim() || undefined,
           rawText: project.rawSourceText,
           language: project.language || DEFAULT_CONTENT_LANGUAGE,
           odmMode: Boolean(project.odmMode),
@@ -529,6 +538,7 @@ export function App() {
       if (!resp.ok) throw new Error(data.error || 'AI 更新失敗');
       setProjectHistory((history) => [...history.slice(-7), structuredClone(project)]);
       updateScene(idx, data.scenePatch);
+      if (action === 'custom-tweak') setSceneTweakPrompt('');
       if (data.note) setAiNotice(data.note);
     } catch (err) {
       setAiNotice(err instanceof Error ? err.message : 'AI 更新失敗');
@@ -544,6 +554,93 @@ export function App() {
     setProjectHistory((history) => history.slice(0, -1));
     setSelectedSceneIdx((current) => Math.min(current, previous.scenes.length - 1));
     setAiNotice('已還原最近一次 AI 場景更新。');
+  };
+
+  const reviewProjectMetaphors = async () => {
+    if (metaphorReviewLoading || project.scenes.length === 0) return;
+    setMetaphorReviewLoading(true);
+    setAiNotice(null);
+    try {
+      const resp = await fetch('/api/llm/review-metaphors', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          topic: project.topic || project.title,
+          scenes: project.scenes,
+          language: project.language || DEFAULT_CONTENT_LANGUAGE,
+          llmConfig: project.llmConfig,
+        }),
+      });
+      const data = await resp.json();
+      if (!resp.ok) throw new Error(data.error || '全片比喻審核失敗');
+      if (Array.isArray(data.scenes)) {
+        setProjectHistory((history) => [...history.slice(-7), structuredClone(project)]);
+        setProject((prev) => ({ ...prev, scenes: data.scenes }));
+      }
+      if (data.note) setAiNotice(data.note);
+    } catch (err) {
+      setAiNotice(err instanceof Error ? err.message : '全片比喻審核失敗');
+    } finally {
+      setMetaphorReviewLoading(false);
+    }
+  };
+
+  const enrichProjectWithOnlineImages = async () => {
+    if (onlineImagesLoading || project.scenes.length === 0) return;
+    setOnlineImagesLoading(true);
+    setAiNotice(null);
+    try {
+      const resp = await fetch('/api/images/enrich-scenes', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          topic: project.topic || project.title,
+          scenes: project.scenes,
+          overwriteExisting: false,
+        }),
+      });
+      const data = await resp.json();
+      if (!resp.ok) throw new Error(data.error || '線上圖表搜尋失敗');
+      if (Array.isArray(data.scenes)) {
+        setProjectHistory((history) => [...history.slice(-7), structuredClone(project)]);
+        setProject((prev) => ({ ...prev, scenes: data.scenes }));
+      }
+      if (data.note) setAiNotice(data.note);
+    } catch (err) {
+      setAiNotice(err instanceof Error ? err.message : '線上圖表搜尋失敗');
+    } finally {
+      setOnlineImagesLoading(false);
+    }
+  };
+
+  const handleUploadSceneReferenceImage = async (file: File) => {
+    if (!selectedScene || uploadingRefImage) return;
+    setUploadingRefImage(true);
+    setAiNotice(null);
+    try {
+      const formData = new FormData();
+      formData.append('image', file);
+      formData.append('title', selectedScene.title || file.name);
+      const resp = await fetch('/api/images/upload-reference', {
+        method: 'POST',
+        body: formData,
+      });
+      const data = await resp.json();
+      if (!resp.ok) throw new Error(data.error || '上傳參考圖片失敗');
+      setProjectHistory((history) => [...history.slice(-7), structuredClone(project)]);
+      updateScene(selectedSceneIdx, {
+        diagramData: {
+          ...(selectedScene.diagramData || {}),
+          referenceImage: data.referenceImage,
+        },
+      });
+      setAiNotice(`已為場景 ${selectedSceneIdx + 1} 套用參考圖：${data.referenceImage.title}`);
+    } catch (err) {
+      setAiNotice(err instanceof Error ? err.message : '上傳參考圖片失敗');
+    } finally {
+      setUploadingRefImage(false);
+      if (refImageInputRef.current) refImageInputRef.current.value = '';
+    }
   };
 
   const handleAddScene = () => {
@@ -564,6 +661,8 @@ export function App() {
         voiceId:
           project.ttsConfig.defaultProvider === 'ming-3.0'
             ? project.ttsConfig.mingTts.speaker
+            : project.ttsConfig.defaultProvider === 'omnivoice'
+            ? project.ttsConfig.omniVoice?.voice || 'default'
             : project.ttsConfig.openformosa.voice,
         speed: 1.0,
         status: 'idle',
@@ -633,6 +732,7 @@ export function App() {
       if (opts?.trainNow && opts.provider) {
         profile = await trainVoiceProfile(profile.id, {
           provider: opts.provider,
+          omniVoice: project.ttsConfig.omniVoice,
           openformosa: project.ttsConfig.openformosa,
           mingTts: project.ttsConfig.mingTts,
           referenceText: opts.referenceText,
@@ -706,6 +806,7 @@ export function App() {
           speed: scene.tts.speed,
           durationSeconds: scene.durationSeconds,
           openformosa: project.ttsConfig.openformosa,
+          omniVoice: project.ttsConfig.omniVoice,
           mingTts: project.ttsConfig.mingTts,
           customVoice: project.ttsConfig.customVoice,
         }),
@@ -780,9 +881,11 @@ export function App() {
     setBatchTtsRunning(true);
 
     let cursor = 0;
-    // Local TTS engines (BlueMagpie / Ming-3.0) serialize inference on a single model lock;
+    // Local TTS engines (BlueMagpie / Ming-3.0 / OmniVoice) serialize inference on a single model lock;
     // firing 6 concurrent requests causes later scenes to wait >300s in the HTTP queue and time out.
-    const usesLocalTts = queue.some(({ s }) => s.tts.provider === 'openformosa' || s.tts.provider === 'ming-3.0');
+    const usesLocalTts = queue.some(
+      ({ s }) => s.tts.provider === 'openformosa' || s.tts.provider === 'ming-3.0' || s.tts.provider === 'omnivoice'
+    );
     const workerCount = usesLocalTts ? 1 : 6;
 
     const worker = async () => {
@@ -815,6 +918,7 @@ export function App() {
               voiceId: s.tts.voiceId,
               language: languageSnapshot || DEFAULT_CONTENT_LANGUAGE,
               speed: s.tts.speed,
+              omniVoice: ttsConfigSnapshot.omniVoice,
               durationSeconds: s.durationSeconds,
               openformosa: ttsConfigSnapshot.openformosa,
               mingTts: ttsConfigSnapshot.mingTts,
@@ -1444,6 +1548,21 @@ export function App() {
               {DOMAIN_META[d].shortLabel}
             </button>
           ))}
+
+          <button
+            type="button"
+            onClick={enrichProjectWithOnlineImages}
+            disabled={onlineImagesLoading || project.scenes.length === 0}
+            title="自動線上檢查 Wikimedia Commons 開放授權技術圖表並套用至適合的場景"
+            className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-emerald-500/40 text-xs font-semibold text-emerald-200 flex items-center gap-1.5 transition disabled:opacity-50"
+          >
+            {onlineImagesLoading ? (
+              <Loader2 className="w-3.5 h-3.5 animate-spin text-emerald-400" />
+            ) : (
+              <ImageIcon className="w-3.5 h-3.5 text-emerald-400" />
+            )}
+            自動線上找圖
+          </button>
         </div>
 
         {/* Right Controls */}
@@ -1486,6 +1605,21 @@ export function App() {
               <Save className="w-3.5 h-3.5 text-cyan-400" />
             )}
             儲存
+          </button>
+
+          <button
+            type="button"
+            onClick={reviewProjectMetaphors}
+            disabled={metaphorReviewLoading || project.scenes.length === 0}
+            title="逐幕審核全片腳本，自動升級比喻場景並消除重複隱喻 preset"
+            className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-cyan-500/40 text-xs font-semibold text-cyan-200 flex items-center gap-1.5 transition disabled:opacity-50"
+          >
+            {metaphorReviewLoading ? (
+              <Loader2 className="w-3.5 h-3.5 animate-spin text-cyan-400" />
+            ) : (
+              <Sparkles className="w-3.5 h-3.5 text-cyan-400" />
+            )}
+            全片比喻審核
           </button>
 
           <button
@@ -1882,7 +2016,15 @@ export function App() {
                   </div>
                   <div className="mt-1.5 flex items-center justify-between text-[11px] text-slate-400">
                     <span>{TEMPLATE_LABELS[scene.template]}</span>
-                    <span>{scene.tts.provider === 'ming-3.0' ? 'Ming-3.0' : 'OpenFormosa'}</span>
+                    <span>
+                      {scene.tts.provider === 'ming-3.0'
+                        ? 'Ming-3.0'
+                        : scene.tts.provider === 'omnivoice'
+                        ? 'OmniVoice'
+                        : scene.tts.provider === 'browser-fallback'
+                        ? 'Edge TTS'
+                        : 'OpenFormosa'}
+                    </span>
                   </div>
                 </div>
               );
@@ -2181,6 +2323,7 @@ export function App() {
                       >
                         <option value="openformosa">OpenFormosa (預設)</option>
                         <option value="ming-3.0">Ming-3.0-TTS (預設)</option>
+                        <option value="omnivoice">OmniVoice (600+ 語言開源)</option>
                         <option value="browser-fallback">瀏覽器即時試聽</option>
                       </select>
                       <input
@@ -2198,7 +2341,11 @@ export function App() {
                         <VoiceRecorderModal
                           language={project.language || DEFAULT_CONTENT_LANGUAGE}
                           initialProvider={
-                            selectedScene.tts.provider === 'ming-3.0' ? 'ming-3.0' : 'openformosa'
+                            selectedScene.tts.provider === 'ming-3.0'
+                              ? 'ming-3.0'
+                              : selectedScene.tts.provider === 'omnivoice'
+                              ? 'omnivoice'
+                              : 'openformosa'
                           }
                           uploading={voiceUploading}
                           serverError={voiceError}
@@ -2263,7 +2410,7 @@ export function App() {
                           {project.ttsConfig.customVoice &&
                             !voiceProfiles.some((p) => p.fileName === project.ttsConfig.customVoice?.fileName) && (
                               <option value={project.ttsConfig.customVoice.fileName}>
-                                {project.ttsConfig.customVoice.name}
+                                {project.ttsConfig.customVoice.name}p.provider === 'omnivoice' ? 'OmniVoice' : 
                               </option>
                             )}
                           {voiceProfiles.map((p) => {
@@ -2352,6 +2499,66 @@ export function App() {
                       )}
                       改寫台詞(不照唸畫面)
                     </button>
+                  </div>
+                  <div className="mt-2.5 p-2.5 rounded-lg bg-slate-900/90 border border-slate-800 space-y-2">
+                    <label
+                      htmlFor="scene-ai-tweak-input"
+                      className="flex items-center justify-between text-[11px] font-semibold text-cyan-300"
+                    >
+                      <span className="flex items-center gap-1">
+                        <Sparkles className="w-3 h-3" />
+                        AI 自然語言微調 (Tweak)
+                      </span>
+                      <span className="text-[10px] font-normal text-slate-400">可隨時還原</span>
+                    </label>
+                    <div className="flex items-center gap-1.5">
+                      <input
+                        id="scene-ai-tweak-input"
+                        type="text"
+                        value={sceneTweakPrompt}
+                        onChange={(e) => setSceneTweakPrompt(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter' && sceneTweakPrompt.trim() && sceneAiLoading === null) {
+                            e.preventDefault();
+                            void regenerateSceneWithAi(selectedSceneIdx, 'custom-tweak', sceneTweakPrompt);
+                          }
+                        }}
+                        placeholder="例：改成對照表、重點精簡為 2 項、換更生活化的比喻..."
+                        disabled={sceneAiLoading !== null}
+                        className="min-w-0 flex-1 px-2.5 py-1.5 rounded-md bg-slate-950 border border-slate-700 text-[11px] text-white placeholder:text-slate-500 focus:outline-none focus:border-cyan-400 disabled:opacity-50"
+                      />
+                      <button
+                        type="button"
+                        disabled={sceneAiLoading !== null || !sceneTweakPrompt.trim()}
+                        onClick={() => void regenerateSceneWithAi(selectedSceneIdx, 'custom-tweak', sceneTweakPrompt)}
+                        className="shrink-0 px-2.5 py-1.5 rounded-md bg-cyan-500/20 hover:bg-cyan-500/30 border border-cyan-400/50 text-[11px] font-semibold text-cyan-200 flex items-center gap-1 transition disabled:opacity-40"
+                      >
+                        {sceneAiLoading === 'custom-tweak' ? (
+                          <Loader2 className="w-3 h-3 animate-spin" />
+                        ) : (
+                          <Wand2 className="w-3 h-3" />
+                        )}
+                        套用
+                      </button>
+                    </div>
+                    <div className="flex flex-wrap gap-1">
+                      {[
+                        '改成對照表並對齊資料',
+                        '精簡畫面重點成 2 項',
+                        '換一個更生活化的比喻',
+                        '改用時間軸逐步呈現',
+                      ].map((chip) => (
+                        <button
+                          key={chip}
+                          type="button"
+                          disabled={sceneAiLoading !== null}
+                          onClick={() => setSceneTweakPrompt(chip)}
+                          className="px-2 py-0.5 rounded bg-slate-800/90 hover:bg-slate-700 border border-slate-700/80 text-[10px] text-slate-300 transition disabled:opacity-50"
+                        >
+                          {chip}
+                        </button>
+                      ))}
+                    </div>
                   </div>
                   {selectedScene.visualDescription && (
                     <div className="mt-2 px-2.5 py-1.5 rounded bg-slate-900/80 border border-slate-800 text-[10px] text-slate-400 leading-snug">
@@ -2569,6 +2776,67 @@ export function App() {
                       </option>
                     ))}
                   </select>
+                </div>
+
+                <div className="rounded-lg border border-slate-800 bg-slate-900/60 p-3 space-y-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[11px] font-semibold text-slate-300 flex items-center gap-1.5">
+                      <ImageIcon className="w-3.5 h-3.5 text-emerald-400" />
+                      場景參考圖表（Reference Figure）
+                    </span>
+                    <div className="flex items-center gap-1.5">
+                      <input
+                        ref={refImageInputRef}
+                        type="file"
+                        accept="image/png,image/jpeg,image/webp,image/svg+xml"
+                        className="hidden"
+                        onChange={(e) => {
+                          const file = e.target.files?.[0];
+                          if (file) void handleUploadSceneReferenceImage(file);
+                        }}
+                      />
+                      <button
+                        type="button"
+                        onClick={() => refImageInputRef.current?.click()}
+                        disabled={uploadingRefImage}
+                        className="px-2 py-1 rounded bg-slate-800 hover:bg-slate-700 border border-slate-700 text-[10px] font-semibold text-emerald-300 transition disabled:opacity-50"
+                      >
+                        {uploadingRefImage ? '上傳中...' : '上傳圖片'}
+                      </button>
+                      {selectedScene.diagramData?.referenceImage?.localUrl && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const nextDiagram = { ...(selectedScene.diagramData || {}) };
+                            delete nextDiagram.referenceImage;
+                            updateScene(selectedSceneIdx, { diagramData: nextDiagram });
+                          }}
+                          className="px-2 py-1 rounded bg-slate-800 hover:bg-rose-950/60 border border-slate-700 text-[10px] font-semibold text-rose-300 transition"
+                        >
+                          移除
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                  {selectedScene.diagramData?.referenceImage?.localUrl ? (
+                    <div className="space-y-1.5">
+                      <div className="aspect-video w-full overflow-hidden rounded border border-slate-700 bg-white flex items-center justify-center p-1">
+                        <img
+                          src={selectedScene.diagramData.referenceImage.localUrl}
+                          alt={selectedScene.diagramData.referenceImage.title || 'Reference diagram'}
+                          className="max-h-full max-w-full object-contain"
+                        />
+                      </div>
+                      <div className="text-[10px] text-slate-400 truncate">
+                        {selectedScene.diagramData.referenceImage.title || selectedScene.diagramData.referenceImage.localUrl}
+                        {selectedScene.diagramData.referenceImage.license ? ` • ${selectedScene.diagramData.referenceImage.license}` : ''}
+                      </div>
+                    </div>
+                  ) : (
+                    <p className="text-[10px] text-slate-500">
+                      未設定參考圖，目前使用上方 Remotion 動態模板渲染。可點「上傳圖片」或使用頂部「自動線上找圖」。
+                    </p>
+                  )}
                 </div>
 
                 <div>
@@ -2957,8 +3225,60 @@ export function App() {
                   </div>
                 </div>
 
+                <div className="p-3.5 rounded-xl bg-slate-900/80 border border-slate-800 space-y-2.5">
+                  <div className="flex items-center gap-2 text-xs font-bold text-emerald-300">
+                    <Volume2 className="w-4 h-4" /> OmniVoice (k2-fsa/OmniVoice)
+                  </div>
+                  <div>
+                    <label htmlFor="cfg-ov-url" className="block text-[11px] text-slate-400 mb-1">推論伺服器 URL</label>
+                    <input
+                      id="cfg-ov-url"
+                      type="text"
+                      value={project.ttsConfig.omniVoice?.baseUrl ?? 'http://127.0.0.1:8002/v1/tts'}
+                      onChange={(e) =>
+                        setProject((p) => ({
+                          ...p,
+                          ttsConfig: {
+                            ...p.ttsConfig,
+                            omniVoice: {
+                              baseUrl: e.target.value,
+                              apiKey: p.ttsConfig.omniVoice?.apiKey ?? '',
+                              model: p.ttsConfig.omniVoice?.model ?? 'k2-fsa/OmniVoice',
+                              voice: p.ttsConfig.omniVoice?.voice ?? 'default',
+                            },
+                          },
+                        }))
+                      }
+                      className="w-full px-2.5 py-1.5 rounded bg-slate-950 border border-slate-700 text-xs text-white"
+                    />
+                  </div>
+                  <div>
+                    <label htmlFor="cfg-ov-voice" className="block text-[11px] text-slate-400 mb-1">Voice / Speaker</label>
+                    <input
+                      id="cfg-ov-voice"
+                      type="text"
+                      value={project.ttsConfig.omniVoice?.voice ?? 'default'}
+                      onChange={(e) =>
+                        setProject((p) => ({
+                          ...p,
+                          ttsConfig: {
+                            ...p.ttsConfig,
+                            omniVoice: {
+                              baseUrl: p.ttsConfig.omniVoice?.baseUrl ?? 'http://127.0.0.1:8002/v1/tts',
+                              apiKey: p.ttsConfig.omniVoice?.apiKey ?? '',
+                              model: p.ttsConfig.omniVoice?.model ?? 'k2-fsa/OmniVoice',
+                              voice: e.target.value,
+                            },
+                          },
+                        }))
+                      }
+                      className="w-full px-2.5 py-1.5 rounded bg-slate-950 border border-slate-700 text-xs text-white"
+                    />
+                  </div>
+                </div>
+
                 <div className="text-[11px] text-slate-400 leading-relaxed bg-slate-900/50 p-3 rounded-lg border border-slate-800/80">
-                  提示：若尚未填入 OpenFormosa Key 或啟動本地 Ming-3.0-TTS 伺服器，系統會自動生成相容的本地時序音軌供 Remotion 預覽與輸出測試，確保流程不中斷。
+                  提示：若尚未啟動本地 BlueMagpie-TTS、Ming-3.0-TTS 或 OmniVoice 伺服器，系統會自動切換至神經網路語音或相容時序音軌供 Remotion 預覽與輸出測試，確保流程不中斷。
                 </div>
               </div>
             )}

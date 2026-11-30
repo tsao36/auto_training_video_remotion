@@ -42,6 +42,7 @@ export default defineConfig({
         '**/output/**',
         '**/public/audio/**',
         '**/public/pptx-media/**',
+        '**/public/reference-images/**',
         '**/voice-samples/**',
       ],
     },
@@ -63,6 +64,10 @@ export default defineConfig({
         changeOrigin: true,
       },
       '/pptx-media': {
+        target: 'http://127.0.0.1:3001',
+        changeOrigin: true,
+      },
+      '/reference-images': {
         target: 'http://127.0.0.1:3001',
         changeOrigin: true,
       },

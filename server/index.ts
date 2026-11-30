@@ -13,11 +13,17 @@ import { bundle } from '@remotion/bundler';
 import { makeCancelSignal, renderMedia, renderStill, selectComposition } from '@remotion/renderer';
 import { parseSrt } from '@remotion/captions';
 import { getAudioDurationSec } from './audioDuration';
-import { generateVideoPlanWithLlm, getEnvLlmStatus, regenerateSceneWithLlm } from './llmGenerator';
+import {
+  generateVideoPlanWithLlm,
+  getEnvLlmStatus,
+  regenerateSceneWithLlm,
+  reviewProjectMetaphorsWithLlm,
+} from './llmGenerator';
 import { loadLocalEnv } from './loadEnv';
 import { inspectRenderedMedia } from './mediaQa';
 import { generateAlignedCaptions } from './captionAlignment';
 import { parsePptxBuffer } from './pptxParser';
+import { enrichScenesWithOnlineImages } from './onlineImageSearch';
 import { resolveRevealTarget, revealInFileExplorer } from './revealFile';
 import { researchSource } from './sourceResearch';
 import { importProjectPackage } from './projectImport';
@@ -51,6 +57,7 @@ if (loadedEnvFiles.length > 0) {
 const AUDIO_DIR = path.join(ROOT_DIR, 'public', 'audio');
 const MUSIC_DIR = path.join(ROOT_DIR, 'public', 'music');
 const PPTX_MEDIA_DIR = path.join(ROOT_DIR, 'public', 'pptx-media');
+const REFERENCE_IMAGES_DIR = path.join(ROOT_DIR, 'public', 'reference-images');
 const IMPORTED_MEDIA_DIR = path.join(ROOT_DIR, 'public', 'imported');
 const OUTPUT_DIR = path.join(ROOT_DIR, 'output');
 const PREVIEW_STILLS_DIR = path.join(OUTPUT_DIR, 'previews');
@@ -63,6 +70,7 @@ fs.mkdirSync(VOICE_SAMPLES_DIR, { recursive: true });
 fs.mkdirSync(AUDIO_DIR, { recursive: true });
 fs.mkdirSync(MUSIC_DIR, { recursive: true });
 fs.mkdirSync(PPTX_MEDIA_DIR, { recursive: true });
+fs.mkdirSync(REFERENCE_IMAGES_DIR, { recursive: true });
 fs.mkdirSync(IMPORTED_MEDIA_DIR, { recursive: true });
 fs.mkdirSync(OUTPUT_DIR, { recursive: true });
 fs.mkdirSync(PREVIEW_STILLS_DIR, { recursive: true });
@@ -74,6 +82,7 @@ app.use(express.json({ limit: '50mb' }));
 app.use('/audio', express.static(AUDIO_DIR));
 app.use('/music', express.static(MUSIC_DIR));
 app.use('/pptx-media', express.static(PPTX_MEDIA_DIR));
+app.use('/reference-images', express.static(REFERENCE_IMAGES_DIR));
 app.use('/imported', express.static(IMPORTED_MEDIA_DIR));
 app.use('/output', express.static(OUTPUT_DIR));
 
@@ -534,7 +543,21 @@ app.post('/api/music/upload', upload.single('file'), (req, res) => {
 // LLM Auto-Generate full video script + matching Remotion graphics & effects
 app.post('/api/llm/generate-plan', async (req, res) => {
   try {
-    const { topic, durationSeconds, domain, videoTheme, rawText, pptxSlides, defaultTtsProvider, language, odmMode, brief, colorPalette, llmConfig } = req.body;
+    const {
+      topic,
+      durationSeconds,
+      domain,
+      videoTheme,
+      autoOnlineImages,
+      rawText,
+      pptxSlides,
+      defaultTtsProvider,
+      language,
+      odmMode,
+      brief,
+      colorPalette,
+      llmConfig,
+    } = req.body;
     if (!topic || String(topic).trim().length < 2) {
       res.status(400).json({ error: '請輸入影片主題 (topic)' });
       return;
@@ -566,6 +589,24 @@ app.post('/api/llm/generate-plan', async (req, res) => {
         : undefined,
       llmConfig,
     });
+
+    if (autoOnlineImages !== false && (!pptxSlides || pptxSlides.length === 0)) {
+      try {
+        const enriched = await enrichScenesWithOnlineImages({
+          topic: String(topic).trim(),
+          scenes: result.scenes,
+          referenceImagesDir: REFERENCE_IMAGES_DIR,
+          overwriteExisting: false,
+        });
+        result.scenes = enriched.scenes;
+        if (enriched.matchedScenes.length > 0) {
+          result.note = `${result.note} • ${enriched.note}`;
+        }
+      } catch (imgErr) {
+        console.warn('Auto online image enrichment skipped:', imgErr);
+      }
+    }
+
     res.json(result);
   } catch (err) {
     console.error('LLM generate-plan error:', err);
@@ -576,7 +617,7 @@ app.post('/api/llm/generate-plan', async (req, res) => {
 // LLM Edit Logic: sync Remotion graphics/effects to edited script, or rewrite script without reading graphic
 app.post('/api/llm/regenerate-scene', async (req, res) => {
   try {
-    const { topic, scene, action, language, odmMode, llmConfig, rawText } = req.body;
+    const { topic, scene, action, customPrompt, language, odmMode, llmConfig, rawText } = req.body;
     if (!scene) {
       res.status(400).json({ error: 'Missing scene payload' });
       return;
@@ -585,6 +626,7 @@ app.post('/api/llm/regenerate-scene', async (req, res) => {
       topic: topic || scene.title || 'Technical Training',
       scene,
       action: action || 'sync-visual-to-script',
+      customPrompt: typeof customPrompt === 'string' ? customPrompt : undefined,
       rawText,
       language: getContentLanguage(language || DEFAULT_CONTENT_LANGUAGE).value,
       odmMode: Boolean(odmMode),
@@ -594,6 +636,79 @@ app.post('/api/llm/regenerate-scene', async (req, res) => {
   } catch (err) {
     console.error('LLM regenerate-scene error:', err);
     res.status(500).json({ error: err instanceof Error ? err.message : 'Failed to regenerate scene' });
+  }
+});
+
+// Automatic online check for technical reference images across all scenes
+app.post('/api/images/enrich-scenes', async (req, res) => {
+  try {
+    const { topic, scenes, overwriteExisting } = req.body;
+    if (!Array.isArray(scenes) || scenes.length === 0) {
+      res.status(400).json({ error: '專案缺少場景陣列 (scenes)' });
+      return;
+    }
+    const result = await enrichScenesWithOnlineImages({
+      topic: String(topic || 'Technical Training').trim(),
+      scenes,
+      referenceImagesDir: REFERENCE_IMAGES_DIR,
+      overwriteExisting: Boolean(overwriteExisting),
+    });
+    res.json(result);
+  } catch (err) {
+    console.error('Online image enrichment error:', err);
+    res.status(500).json({ error: err instanceof Error ? err.message : 'Failed to search online reference images' });
+  }
+});
+
+// Manual upload of a reference diagram image for a specific scene
+app.post('/api/images/upload-reference', upload.single('image'), (req, res) => {
+  try {
+    if (!req.file) {
+      res.status(400).json({ error: '請上傳圖片檔案 (.png / .jpg / .webp / .svg)' });
+      return;
+    }
+    const ext = path.extname(req.file.originalname || '').toLowerCase();
+    const safeExt = ['.png', '.jpg', '.jpeg', '.webp', '.svg'].includes(ext) ? ext : '.png';
+    const hash = crypto.createHash('sha256').update(req.file.buffer).digest('hex').slice(0, 16);
+    const fileName = `upload-${hash}${safeExt}`;
+    fs.mkdirSync(REFERENCE_IMAGES_DIR, { recursive: true });
+    fs.writeFileSync(path.join(REFERENCE_IMAGES_DIR, fileName), req.file.buffer);
+    const title = String(req.body?.title || path.basename(req.file.originalname || 'Reference Diagram', ext)).slice(0, 72);
+    res.json({
+      referenceImage: {
+        localUrl: `/reference-images/${fileName}`,
+        title,
+        caption: title,
+        license: 'User Uploaded',
+        attribution: 'Custom Reference',
+        sourceType: 'user-upload',
+        backgroundTone: 'light',
+      },
+    });
+  } catch (err) {
+    console.error('Reference image upload error:', err);
+    res.status(500).json({ error: err instanceof Error ? err.message : 'Failed to upload reference image' });
+  }
+});
+
+// One-click full-project metaphor review & upgrade across all scenes
+app.post('/api/llm/review-metaphors', async (req, res) => {
+  try {
+    const { topic, scenes, language, llmConfig } = req.body;
+    if (!Array.isArray(scenes) || scenes.length === 0) {
+      res.status(400).json({ error: '專案缺少場景陣列 (scenes)' });
+      return;
+    }
+    const result = await reviewProjectMetaphorsWithLlm({
+      topic: String(topic || 'Technical Training').trim(),
+      scenes,
+      language: getContentLanguage(language || DEFAULT_CONTENT_LANGUAGE).value,
+      llmConfig,
+    });
+    res.json(result);
+  } catch (err) {
+    console.error('LLM review-metaphors error:', err);
+    res.status(500).json({ error: err instanceof Error ? err.message : 'Failed to review project metaphors' });
   }
 });
 
@@ -759,7 +874,7 @@ type ActiveTtsStage =
 
 interface ActiveTtsJob {
   sceneId: string;
-  provider: 'openformosa' | 'ming-3.0' | 'browser-fallback';
+  provider: 'openformosa' | 'ming-3.0' | 'omnivoice' | 'browser-fallback';
   voice: string;
   textChars: number;
   stage: ActiveTtsStage;
@@ -853,7 +968,9 @@ app.post('/api/voice-profiles', upload.single('file'), (req, res) => {
     fs.writeFileSync(path.join(VOICE_SAMPLES_DIR, fileName), file.buffer);
     const rawProvider = req.body?.provider;
     const provider: VoiceProfileProvider | undefined =
-      rawProvider === 'openformosa' || rawProvider === 'ming-3.0' ? rawProvider : undefined;
+      rawProvider === 'openformosa' || rawProvider === 'ming-3.0' || rawProvider === 'omnivoice'
+        ? rawProvider
+        : undefined;
     const referenceText =
       typeof req.body?.referenceText === 'string' && req.body.referenceText.trim()
         ? req.body.referenceText.trim().slice(0, 500)
@@ -894,17 +1011,20 @@ app.post('/api/voice-profiles/:id/train', async (req, res) => {
       provider = 'openformosa',
       openformosa,
       mingTts,
+      omniVoice,
       referenceText,
       language = DEFAULT_CONTENT_LANGUAGE,
     } = req.body as {
       provider?: VoiceProfileProvider;
       openformosa?: { baseUrl?: string; apiKey?: string; model?: string; voice?: string };
       mingTts?: { baseUrl?: string; apiKey?: string; model?: string; speaker?: string; style?: string };
+      omniVoice?: { baseUrl?: string; apiKey?: string; model?: string; voice?: string };
       referenceText?: string;
       language?: string;
     };
 
-    const chosenProvider: VoiceProfileProvider = provider === 'ming-3.0' ? 'ming-3.0' : 'openformosa';
+    const chosenProvider: VoiceProfileProvider =
+      provider === 'ming-3.0' ? 'ming-3.0' : provider === 'omnivoice' ? 'omnivoice' : 'openformosa';
     const audioBase64 = fs.readFileSync(samplePath).toString('base64');
     const audioFormat = path.extname(samplePath).slice(1);
     const refText = (typeof referenceText === 'string' && referenceText.trim()) || profile.referenceText || undefined;
@@ -913,6 +1033,8 @@ app.post('/api/voice-profiles/:id/train', async (req, res) => {
     const modelName =
       chosenProvider === 'ming-3.0'
         ? mingTts?.model || 'inclusionAI/Ming-3.0-tts'
+        : chosenProvider === 'omnivoice'
+        ? omniVoice?.model || 'k2-fsa/OmniVoice'
         : openformosa?.model || 'OpenFormosa/BlueMagpie-TTS';
 
     let remoteVoiceId: string | undefined;
@@ -922,8 +1044,21 @@ app.post('/api/voice-profiles/:id/train', async (req, res) => {
     const baseUrl =
       chosenProvider === 'ming-3.0'
         ? mingTts?.baseUrl?.trim()
+        : chosenProvider === 'omnivoice'
+        ? omniVoice?.baseUrl?.trim()
         : resolveOpenFormosaUrl(openformosa?.baseUrl);
-    const apiKey = chosenProvider === 'ming-3.0' ? mingTts?.apiKey?.trim() : openformosa?.apiKey?.trim();
+    const apiKey =
+      chosenProvider === 'ming-3.0'
+        ? mingTts?.apiKey?.trim()
+        : chosenProvider === 'omnivoice'
+        ? omniVoice?.apiKey?.trim()
+        : openformosa?.apiKey?.trim();
+    const providerDisplayName =
+      chosenProvider === 'ming-3.0'
+        ? 'Ming-3.0-TTS'
+        : chosenProvider === 'omnivoice'
+        ? 'OmniVoice'
+        : 'OpenFormosa (BlueMagpie-TTS)';
 
     if (baseUrl) {
       const cloneUrl = `${baseUrl.replace(/\/+$/, '')}/voices/clone`;
@@ -942,7 +1077,7 @@ app.post('/api/voice-profiles/:id/train', async (req, res) => {
                 ...(refText ? { reference_text: refText } : {}),
               }
             : {
-                voice_id: `bm-${profile.id}`,
+                voice_id: `${chosenProvider === 'omnivoice' ? 'ov' : 'bm'}-${profile.id}`,
                 name: profile.name,
                 model: modelName,
                 language: ttsLanguage,
@@ -970,16 +1105,16 @@ app.post('/api/voice-profiles/:id/train', async (req, res) => {
           trainingStatus = 'trained';
           trainingNote =
             (typeof data.note === 'string' && data.note) ||
-            `已透過 ${chosenProvider === 'ming-3.0' ? 'Ming-3.0-TTS' : 'OpenFormosa (BlueMagpie-TTS)'} 完成聲線訓練`;
+            `已透過 ${providerDisplayName} 完成聲線訓練`;
         } else {
           const errData = (await resp.json().catch(() => ({}))) as { error?: string };
-          trainingNote = `${chosenProvider === 'ming-3.0' ? 'Ming-3.0-TTS' : 'OpenFormosa (BlueMagpie-TTS)'} 訓練端點回應 HTTP ${resp.status}${errData.error ? ` (${errData.error})` : ''}，已改用本地參考聲線模式`;
+          trainingNote = `${providerDisplayName} 訓練端點回應 HTTP ${resp.status}${errData.error ? ` (${errData.error})` : ''}，已改用本地參考聲線模式`;
         }
       } catch {
         trainingNote =
           chosenProvider === 'openformosa'
             ? `無法連線至本地 BlueMagpie-TTS (${baseUrl})，請先執行 start-bluemagpie.bat；目前暫存為本地參考聲線`
-            : `無法連線至 Ming-3.0-TTS 訓練端點 (${baseUrl})，已改用本地參考聲線模式`;
+            : `無法連線至 ${providerDisplayName} 訓練端點 (${baseUrl})，已改用本地參考聲線模式`;
       }
     } else {
       trainingNote = '尚未設定 TTS API 端點，已建立本地參考聲線（設定端點後合成時將自動附帶錄音）';
@@ -1035,7 +1170,7 @@ app.get('/api/voice-profiles/:id/audio', (req, res) => {
 
 interface TtsSynthesizeResult {
   ok: true;
-  mode: 'cached' | 'openformosa' | 'ming-3.0' | 'neural-fallback' | 'local-fallback';
+  mode: 'cached' | 'openformosa' | 'ming-3.0' | 'omnivoice' | 'neural-fallback' | 'local-fallback';
   note: string;
   audioUrl: string;
   durationSec: number;
@@ -1044,7 +1179,7 @@ interface TtsSynthesizeResult {
 
 const inFlightTtsRequests = new Map<string, Promise<TtsSynthesizeResult>>();
 
-// Synthesize TTS using OpenFormosa or Ming-3.0-TTS (with local WAV fallback for offline preview)
+// Synthesize TTS using OpenFormosa, Ming-3.0-TTS, or OmniVoice (with local WAV fallback for offline preview)
 app.post('/api/tts/synthesize', async (req, res) => {
   try {
     const {
@@ -1057,18 +1192,20 @@ app.post('/api/tts/synthesize', async (req, res) => {
       durationSeconds = 60,
       openformosa,
       mingTts,
+      omniVoice,
       customVoice,
       skipCache = false,
     } = req.body as {
       sceneId: string;
       text: string;
-      provider: 'openformosa' | 'ming-3.0' | 'browser-fallback';
+      provider: 'openformosa' | 'ming-3.0' | 'omnivoice' | 'browser-fallback';
       voiceId?: string;
       language?: string;
       speed?: number;
       durationSeconds?: number;
       openformosa?: { baseUrl?: string; apiKey?: string; model?: string; voice?: string };
       mingTts?: { baseUrl?: string; apiKey?: string; model?: string; speaker?: string; style?: string };
+      omniVoice?: { baseUrl?: string; apiKey?: string; model?: string; voice?: string };
       customVoice?: {
         profileId?: string;
         fileName?: string;
@@ -1143,11 +1280,11 @@ app.post('/api/tts/synthesize', async (req, res) => {
     const mp3FileName = cachedMp3;
     const mp3FilePath = cachedMp3Path;
 
-    // Reuse cached WAV for OpenFormosa / Ming-3.0 when the exact same scene, voice, speed, and script already succeeded.
+    // Reuse cached WAV for OpenFormosa / Ming-3.0 / OmniVoice when the exact same scene, voice, speed, and script already succeeded.
     if (
       !skipCache &&
       !isVoicePreview &&
-      (provider === 'openformosa' || provider === 'ming-3.0') &&
+      (provider === 'openformosa' || provider === 'ming-3.0' || provider === 'omnivoice') &&
       fs.existsSync(wavFilePath) &&
       fs.statSync(wavFilePath).size > 512
     ) {
@@ -1174,23 +1311,37 @@ app.post('/api/tts/synthesize', async (req, res) => {
 
     const jobTrackingKey = `${dedupeKey}|${Date.now()}`;
     const openformosaUrl = resolveOpenFormosaUrl(openformosa?.baseUrl);
+    const omniVoiceUrl = omniVoice?.baseUrl?.trim() || 'http://127.0.0.1:8002/v1/tts';
     const now = Date.now();
     activeTtsJobs.set(jobTrackingKey, {
       sceneId: sceneId || safeId,
       provider,
-      voice: resolvedRemoteVoiceId || voiceId || openformosa?.voice || mingTts?.speaker || 'default',
+      voice:
+        resolvedRemoteVoiceId ||
+        voiceId ||
+        (provider === 'omnivoice'
+          ? omniVoice?.voice
+          : provider === 'ming-3.0'
+          ? mingTts?.speaker
+          : openformosa?.voice) ||
+        'default',
       textChars: (text || '').length,
       stage: 'checking-cache',
       stageLabel: '檢查快取與準備合成任務...',
       startedAt: now,
       stageStartedAt: now,
       updatedAt: now,
-      engineUrl: provider === 'openformosa' ? openformosaUrl : mingTts?.baseUrl,
+      engineUrl:
+        provider === 'openformosa'
+          ? openformosaUrl
+          : provider === 'omnivoice'
+          ? omniVoiceUrl
+          : mingTts?.baseUrl,
     });
 
     const synthesizeTask = (async (): Promise<TtsSynthesizeResult> => {
       let finalFileName = wavFileName;
-      let mode: 'openformosa' | 'ming-3.0' | 'neural-fallback' | 'local-fallback' = 'local-fallback';
+      let mode: 'openformosa' | 'ming-3.0' | 'omnivoice' | 'neural-fallback' | 'local-fallback' = 'local-fallback';
       let note = '';
 
       if (
@@ -1258,12 +1409,46 @@ app.post('/api/tts/synthesize', async (req, res) => {
               ? `Ming-3.0-TTS 推論逾時 — 已使用神經網路語音合成`
               : `Ming-3.0-TTS 本地端點未啟動 — 已使用神經網路語音合成`;
         }
+      } else if (provider === 'omnivoice' && omniVoiceUrl) {
+        try {
+          updateActiveTtsJob(
+            jobTrackingKey,
+            'synthesizing',
+            `正在透過 OmniVoice 合成語音 (${(text || '').length} 字)...`
+          );
+          const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+          if (omniVoice?.apiKey) headers.Authorization = `Bearer ${omniVoice.apiKey}`;
+          const resp = await postJsonForBuffer(omniVoiceUrl, headers, {
+            model: omniVoice?.model || 'k2-fsa/OmniVoice',
+            text,
+            input: text,
+            voice: resolvedRemoteVoiceId || voiceId || omniVoice?.voice || 'default',
+            language: ttsLanguage,
+            speed,
+            response_format: 'wav',
+            ...referenceAudio,
+          });
+          if (resp.status >= 200 && resp.status < 300) {
+            fs.writeFileSync(wavFilePath, resp.buffer);
+            mode = 'omnivoice';
+          } else {
+            note = `OmniVoice HTTP ${resp.status} — 已使用神經網路語音合成`;
+          }
+        } catch (e) {
+          const errCode = (e as NodeJS.ErrnoException | undefined)?.code;
+          note =
+            errCode === 'ETIMEDOUT'
+              ? `OmniVoice 推論逾時 (${omniVoiceUrl}) — 已使用神經網路語音合成`
+              : `OmniVoice 本地端點未啟動 (${omniVoiceUrl}) — 已使用神經網路語音合成`;
+        }
       } else {
         note =
           provider === 'openformosa'
             ? ttsLanguage === 'zh-TW' || ttsLanguage === 'en-US'
               ? 'OpenFormosa API 未設定或無法連線，已切換至所選語言的神經網路語音'
               : 'OpenFormosa 不支援此語言，已切換至對應的神經網路語音'
+            : provider === 'omnivoice'
+            ? 'OmniVoice 本地端點未設定或無法連線，已切換至所選語言的神經網路語音'
             : 'Ming-3.0-TTS 本地端點未連線，已切換至所選語言的神經網路語音';
       }
 

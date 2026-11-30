@@ -6,6 +6,7 @@ export interface TtsSettings {
   defaultProvider: TtsEngineConfig['defaultProvider'];
   openformosa: TtsEngineConfig['openformosa'];
   mingTts: TtsEngineConfig['mingTts'];
+  omniVoice: NonNullable<TtsEngineConfig['omniVoice']>;
   defaultVoice?: TtsEngineConfig['customVoice'];
 }
 
@@ -24,6 +25,12 @@ export const DEFAULT_TTS_SETTINGS: TtsSettings = {
     speaker: 'ming-tech-zh-en',
     style: 'professional-training',
   },
+  omniVoice: {
+    baseUrl: 'http://127.0.0.1:8002/v1/tts',
+    apiKey: '',
+    model: 'k2-fsa/OmniVoice',
+    voice: 'default',
+  },
 };
 
 export function loadTtsSettings(): TtsSettings {
@@ -37,10 +44,17 @@ export function loadTtsSettings(): TtsSettings {
     }
     if (of.model === 'formosa-tts-v1') of.model = DEFAULT_TTS_SETTINGS.openformosa.model;
     if (of.voice === 'formosa-pro-tw') of.voice = DEFAULT_TTS_SETTINGS.openformosa.voice;
+    const defaultProvider: TtsSettings['defaultProvider'] =
+      parsed.defaultProvider === 'ming-3.0'
+        ? 'ming-3.0'
+        : parsed.defaultProvider === 'omnivoice'
+        ? 'omnivoice'
+        : 'openformosa';
     return {
-      defaultProvider: parsed.defaultProvider === 'ming-3.0' ? 'ming-3.0' : 'openformosa',
+      defaultProvider,
       openformosa: of,
       mingTts: { ...DEFAULT_TTS_SETTINGS.mingTts, ...parsed.mingTts },
+      omniVoice: { ...DEFAULT_TTS_SETTINGS.omniVoice, ...parsed.omniVoice },
       defaultVoice: parsed.defaultVoice?.fileName ? parsed.defaultVoice : undefined,
     };
   } catch {
@@ -75,17 +89,24 @@ export function applyTtsSettings(
       defaultProvider: provider,
       openformosa: { ...settings.openformosa },
       mingTts: { ...settings.mingTts },
+      omniVoice: { ...settings.omniVoice },
       customVoice,
     },
     scenes: project.scenes.map((s) => {
       const sceneProvider = opts.overrideProvider ? provider : s.tts.provider;
       if (sceneProvider === 'browser-fallback') return s;
+      const voiceId =
+        sceneProvider === 'ming-3.0'
+          ? settings.mingTts.speaker
+          : sceneProvider === 'omnivoice'
+          ? settings.omniVoice.voice
+          : settings.openformosa.voice;
       return {
         ...s,
         tts: {
           ...s.tts,
           provider: sceneProvider,
-          voiceId: sceneProvider === 'ming-3.0' ? settings.mingTts.speaker : settings.openformosa.voice,
+          voiceId,
         },
       };
     }),

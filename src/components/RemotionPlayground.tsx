@@ -54,7 +54,8 @@ const MOTION_DESCRIPTIONS: Record<RemotionEffect, { description: string; aiUse: 
 };
 
 const TEMPLATE_DESCRIPTIONS: Record<VisualTemplate, string> = {
-  'title-hero': '課程名稱、領域與核心主題的開場版型。',
+  'title-hero': '課程名稱、章節地圖與時長資訊的專屬封面頁。',
+  'chapter-divider': '每章開頭的全畫面章節編號、大標題與進度過場頁。',
   'architecture-flow': '節點與連線構成的系統架構流程。',
   'signal-waveform': '量測波形、訊號變化與時間軌跡。',
   'protocol-timeline': '協定參與者之間的互動時間軸。',
@@ -71,18 +72,20 @@ const TEMPLATE_DESCRIPTIONS: Record<VisualTemplate, string> = {
   'qam-constellation': '星座圖、EVM 與干擾變動。',
   'mlo-multilink': 'Wi-Fi 7 多鏈路聚合時序。',
   'rf-link-budget': '鏈路增益、損耗與 SNR 預算。',
+  'tradeoff-spectrum': '展示「太小 vs 剛剛好 vs 太大」的參數權衡光譜與甜蜜點。',
+  'golden-quote': '極簡超大字體定錨一句話核心金句，強化觀眾記憶。',
   'element-composed': '由 AI 依場景語意自由挑選 Remotion 元件組合呈現。',
   'summary-takeaways': '重點結論與實作清單。',
   'pptx-slide': '保留原始投影片版面與內容。',
 };
 
 const TEMPLATE_AI_USE: Record<VisualTemplate, string> = {
-  'title-hero': '課程開場', 'architecture-flow': '系統架構', 'signal-waveform': '示波器與時序',
+  'title-hero': '課程封面頁', 'chapter-divider': '章節過場頁', 'architecture-flow': '系統架構', 'signal-waveform': '示波器與時序',
   'protocol-timeline': '握手協定', 'comparison-matrix': '規格比較', 'debug-checklist': '故障排查',
   'packet-frame': '封包結構', 'state-machine': '狀態與轉移', 'code-log': '錯誤日誌',
   'kpi-metrics': '效能指標', 'fault-tree': '根因分析', 'packet-simulator': '無線收發模擬',
   'ofdm-spectrum': 'OFDM 頻譜', 'beamforming-array': '天線與波束', 'qam-constellation': '調變與干擾',
-  'mlo-multilink': 'MLO 時序', 'rf-link-budget': 'RF 鏈路預算', 'element-composed': 'AI 元素自由組合', 'summary-takeaways': '課程總結',
+  'mlo-multilink': 'MLO 時序', 'rf-link-budget': 'RF 鏈路預算', 'tradeoff-spectrum': '極端值與甜蜜點', 'golden-quote': '一句話金句', 'element-composed': 'AI 元素自由組合', 'summary-takeaways': '課程總結',
   'pptx-slide': '匯入投影片',
 };
 

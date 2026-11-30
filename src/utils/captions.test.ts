@@ -43,6 +43,31 @@ describe('technical-term caption alignment', () => {
     expect(getActiveCaption(captions, 1000)?.text).toBe('第二段。');
   });
 
+  it('holds the previous cue during short caption gaps instead of flashing fallback scene text', () => {
+    const captions = [
+      { text: '第一段。', startMs: 0, endMs: 1000, timestampMs: 500, confidence: 1 },
+      { text: '第二段。', startMs: 1300, endMs: 2000, timestampMs: 1650, confidence: 1 },
+    ];
+    expect(getActiveCaption(captions, 1100)?.text).toBe('第一段。');
+    expect(getActiveCaption(captions, 1200)?.text).toBe('第一段。');
+  });
+
+  it('closes gaps and overlaps when normalizing stale scene captions', () => {
+    const normalized = normalizeSceneCaptions({
+      script: '第一段。第二段。',
+      durationSeconds: 2,
+      tts: { provider: 'openformosa', voiceId: 'voice', speed: 1, status: 'ready', actualDurationSec: 2 },
+      captions: [
+        { text: '第一段。', startMs: 0, endMs: 600, timestampMs: 300, confidence: 1 },
+        { text: '第二段。', startMs: 900, endMs: 1800, timestampMs: 1350, confidence: 1 },
+      ],
+    });
+
+    expect(normalized[0].endMs).toBe(900);
+    expect(normalized[1].startMs).toBeGreaterThanOrEqual(normalized[0].endMs);
+    expect(normalized.at(-1)?.endMs).toBe(2000);
+  });
+
   it('times terms within the active caption', () => {
     const terms = getTimedTechnicalTerms([
       {

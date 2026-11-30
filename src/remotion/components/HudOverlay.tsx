@@ -227,10 +227,10 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
   const meta = DOMAIN_META[scene.domain];
   const theme = getVideoTheme(videoTheme);
   const accent = scene.animation.accentColor || meta.accentColor;
-  const captionFontSize = Math.min(44, Math.max(24, captionStyle?.fontSize ?? 36));
-  const captionFontWeight = captionStyle?.fontWeight ?? 600;
-  const captionBottomOffset = Math.min(20, Math.max(12, captionStyle?.bottomOffset ?? 16));
-  const captionMaxWidth = Math.min(1800, Math.max(720, captionStyle?.maxWidth ?? 1480));
+  const captionFontSize = Math.min(48, Math.max(26, captionStyle?.fontSize ?? 40));
+  const captionFontWeight = captionStyle?.fontWeight ?? 700;
+  const captionBottomOffset = Math.min(20, Math.max(10, captionStyle?.bottomOffset ?? 14));
+  const captionMaxWidth = Math.min(1820, Math.max(720, captionStyle?.maxWidth ?? 1560));
   const captionBackgroundOpacity = Math.min(1, Math.max(0.45, captionStyle?.backgroundOpacity ?? 0.9));
 
   const currentSec = Math.floor(globalFrame / fps);
@@ -304,18 +304,23 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
         />
       )}
 
-      {/* Top HUD Bar (hidden on 1:1 PowerPoint slides so slide content is 100% unobstructed) */}
-      {!isPptxSlide && scene.animation.showProgressHud && (
+      {/* Top HUD Bar (minimal & unobtrusive; hidden on PPTX, Cover, Chapter Divider, and Golden Quote) */}
+      {!isPptxSlide &&
+        scene.animation.showProgressHud &&
+        scene.template !== 'title-hero' &&
+        scene.template !== 'chapter-divider' &&
+        scene.template !== 'golden-quote' && (
         <div
           style={{
             position: 'absolute',
-            top: 28,
-            left: 48,
-            right: 48,
+            top: 22,
+            left: 44,
+            right: 44,
             display: 'flex',
             justifyContent: 'space-between',
             alignItems: 'center',
             zIndex: 20,
+            opacity: 0.82,
             fontFamily: theme.labelFontFamily,
           }}
         >
@@ -337,6 +342,21 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
             <div style={{ color: '#94A3B8', fontSize: 16, fontWeight: 500 }}>
               {projectTitle}
             </div>
+            {scene.chapterTitle && (
+              <div
+                style={{
+                  padding: '5px 12px',
+                  borderRadius: 6,
+                  backgroundColor: 'rgba(15, 23, 42, 0.72)',
+                  border: `1px solid ${accent}44`,
+                  color: '#E2E8F0',
+                  fontSize: 14,
+                  fontWeight: 700,
+                }}
+              >
+                {scene.chapterTitle}
+              </div>
+            )}
           </div>
 
           <div style={{ display: 'flex', alignItems: 'center', gap: 16 }}>
@@ -379,6 +399,7 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
         scene.template !== 'kpi-metrics' &&
         scene.template !== 'fault-tree' &&
         scene.template !== 'debug-checklist' &&
+        scene.template !== 'chapter-divider' &&
         scene.template !== 'element-composed' &&
         scene.template !== 'summary-takeaways' &&
         activeCue.effect === 'packet-traffic' && (

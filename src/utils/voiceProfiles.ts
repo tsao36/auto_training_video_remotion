@@ -43,6 +43,7 @@ export async function trainVoiceProfile(
     provider: VoiceProfileProvider;
     openformosa?: TtsEngineConfig['openformosa'];
     mingTts?: TtsEngineConfig['mingTts'];
+    omniVoice?: TtsEngineConfig['omniVoice'];
     referenceText?: string;
     language?: ContentLanguage;
   }
@@ -99,6 +100,7 @@ export async function synthesizeVoicePreview(
     language: ContentLanguage;
     openformosa?: TtsEngineConfig['openformosa'];
     mingTts?: TtsEngineConfig['mingTts'];
+    omniVoice?: TtsEngineConfig['omniVoice'];
   }
 ): Promise<VoicePreviewResult> {
   const resp = await fetch('/api/tts/synthesize', {
@@ -112,6 +114,7 @@ export async function synthesizeVoicePreview(
       speed: 1.0,
       openformosa: params.openformosa,
       mingTts: params.mingTts,
+      omniVoice: params.omniVoice,
       customVoice: toCustomVoice(profile),
       skipCache: true,
     }),

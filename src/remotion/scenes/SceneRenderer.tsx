@@ -42,6 +42,8 @@ import {
   SvgFlowConnector,
 } from '../components/DynamicPrimitives';
 import { isFullViewportPrimitive } from '../lib/scene-layout-policy';
+import { MetaphorStage } from '../components/MetaphorStage';
+import { ReferenceImageStage } from '../components/ReferenceImageStage';
 import { PptxSlideRenderer } from './PptxSlideRenderer';
 import { WIRELESS_TEMPLATES, WirelessTemplateRenderer } from './WirelessTemplates';
 
@@ -122,30 +124,31 @@ export const SceneRenderer: React.FC<SceneRendererProps> = ({
   const headerY = interpolate(headerProgress, [0, 1], [18, 0]);
   const headerOpacity = interpolate(frame, [0, 7], [0.76, 1], { extrapolateRight: 'clamp' });
 
-  const headerTitleFontSize = computeFittedFontSize(scene.title, 1180, presentationTheme.titleWeight, 32, 52, presentationTheme.titleFontFamily);
-  const heroTitleFontSize = computeFittedFontSize(scene.title, 1450, presentationTheme.titleWeight, 44, 74, presentationTheme.titleFontFamily);
+  const headerTitleFontSize = computeFittedFontSize(scene.title, 1480, presentationTheme.titleWeight, 44, 66, presentationTheme.titleFontFamily);
+  const heroTitleFontSize = computeFittedFontSize(scene.title, 1520, presentationTheme.titleWeight, 56, 84, presentationTheme.titleFontFamily);
 
   const headerLayout = presentationTheme.layout;
   const headerCentered = headerLayout === 'flow-canvas';
   const headerReversed = headerLayout === 'split-console';
   const headerStacked = headerLayout === 'drafting-sheet' || headerCentered;
+  const isImageFocusedScene = Boolean(scene.diagramData?.metaphorScene || scene.diagramData?.referenceImage?.localUrl);
   const renderHeader = () => (
     <div
       style={{
         transform: `translateY(${headerY}px)`,
         opacity: headerOpacity,
-        marginBottom: headerLayout === 'flow-canvas' ? 30 : 38,
+        marginBottom: isImageFocusedScene ? 12 : headerLayout === 'flow-canvas' ? 20 : 24,
         display: 'flex',
         flexDirection: headerStacked ? 'column' : headerReversed ? 'row-reverse' : 'row',
         justifyContent: headerCentered ? 'center' : 'space-between',
         alignItems: headerCentered ? 'center' : headerReversed ? 'flex-start' : 'flex-end',
-        gap: headerCentered ? 14 : 24,
+        gap: headerCentered ? 10 : 20,
         padding: headerLayout === 'drafting-sheet'
-          ? '12px 0 18px 28px'
+          ? '8px 0 12px 24px'
           : headerLayout === 'lab-notebook'
-            ? '0 0 20px'
+            ? '0 0 14px'
             : headerLayout === 'flow-canvas'
-              ? '0 12% 8px'
+              ? '0 8% 4px'
               : undefined,
         borderLeft: headerLayout === 'drafting-sheet' ? `3px solid ${presentationTheme.accentColor}` : undefined,
         borderBottom: headerLayout === 'lab-notebook'
@@ -156,16 +159,16 @@ export const SceneRenderer: React.FC<SceneRendererProps> = ({
         textAlign: headerCentered || headerReversed ? 'center' : 'left',
       }}
     >
-      <div style={{ minWidth: 0, flex: headerCentered ? undefined : 1, maxWidth: headerCentered ? 1160 : undefined }}>
+      <div style={{ minWidth: 0, flex: headerCentered ? undefined : 1, maxWidth: headerCentered ? 1360 : undefined }}>
         <div
           style={{
             color: accent,
             fontFamily: presentationTheme.labelFontFamily,
-            fontSize: headerLayout === 'split-console' ? 16 : 18,
+            fontSize: headerLayout === 'split-console' ? 19 : 21,
             fontWeight: 700,
-            letterSpacing: headerLayout === 'lab-notebook' ? '0.2em' : '0.12em',
+            letterSpacing: headerLayout === 'lab-notebook' ? '0.18em' : '0.1em',
             textTransform: 'uppercase',
-            marginBottom: 10,
+            marginBottom: 8,
           }}
         >
           {headerLayout === 'drafting-sheet' ? `${presentationTheme.patternLabel} / ` : ''}{scene.subtitle}
@@ -176,23 +179,23 @@ export const SceneRenderer: React.FC<SceneRendererProps> = ({
             fontFamily: presentationTheme.titleFontFamily,
             fontSize: headerTitleFontSize,
             fontWeight: presentationTheme.titleWeight,
-            lineHeight: headerLayout === 'split-console' ? 1.05 : 1.15,
+            lineHeight: headerLayout === 'split-console' ? 1.06 : 1.14,
             letterSpacing: presentationTheme.titleLetterSpacing,
-            maxWidth: headerCentered ? 1160 : headerLayout === 'split-console' ? 900 : undefined,
+            maxWidth: headerCentered ? 1360 : headerLayout === 'split-console' ? 1060 : undefined,
           }}
         >
           {scene.title}
         </div>
       </div>
-      <div
-        style={{
-          display: 'flex',
-          flexDirection: headerLayout === 'drafting-sheet' || headerLayout === 'split-console' ? 'column' : 'row',
-          alignItems: headerCentered ? 'center' : headerReversed ? 'flex-start' : 'center',
-          gap: headerLayout === 'flow-canvas' ? 18 : 10,
-        }}
-      >
-        {scene.diagramData?.visualCaption && (
+      {!isImageFocusedScene && scene.diagramData?.visualCaption && (
+        <div
+          style={{
+            display: 'flex',
+            flexDirection: headerLayout === 'drafting-sheet' || headerLayout === 'split-console' ? 'column' : 'row',
+            alignItems: headerCentered ? 'center' : headerReversed ? 'flex-start' : 'center',
+            gap: headerLayout === 'flow-canvas' ? 14 : 10,
+          }}
+        >
           <div
             style={{
               padding: headerLayout === 'drafting-sheet' ? '8px 0' : '10px 18px',
@@ -203,15 +206,15 @@ export const SceneRenderer: React.FC<SceneRendererProps> = ({
               paddingLeft: headerLayout === 'drafting-sheet' ? 14 : undefined,
               color: effect === 'glitch-alert' ? '#FCD34D' : accent,
               fontFamily: presentationTheme.labelFontFamily,
-              fontSize: headerLayout === 'flow-canvas' ? 16 : 18,
+              fontSize: headerLayout === 'flow-canvas' ? 18 : 20,
               fontWeight: 700,
               whiteSpace: 'nowrap',
             }}
           >
             {scene.diagramData.visualCaption}
           </div>
-        )}
-      </div>
+        </div>
+      )}
     </div>
   );
 
@@ -236,8 +239,46 @@ export const SceneRenderer: React.FC<SceneRendererProps> = ({
     );
   }
 
-  // 0. AI ELEMENT-COMPOSED SCENE (Remotion elements lead the stage; ScenePrimitiveLayer renders selected elements)
-  if (scene.template === 'element-composed') {
+  // 0a. REFERENCE DIAGRAM / ONLINE IMAGE SCENE (when user or auto online search attached a technical figure)
+  if (scene.diagramData?.referenceImage?.localUrl) {
+    return (
+      <SceneTransitionWrapper
+        sceneIndex={scene.index}
+        sceneTotalFrames={sceneTotalFrames}
+        accentColor={accent}
+      >
+        <AbsoluteFill
+          style={{
+            padding: presentationTheme.scenePadding,
+            display: 'flex',
+            flexDirection: 'column',
+            justifyContent: 'space-between',
+            transform: `scale(${cameraBreath})`,
+          }}
+        >
+          {renderHeader()}
+          <ReferenceImageStage
+            image={scene.diagramData.referenceImage}
+            keyPoints={scene.keyPoints}
+            accentColor={accent}
+            secondaryAccent={presentationTheme.secondaryAccent}
+            panelSurface={presentationTheme.panelSurface}
+            panelBorder={presentationTheme.panelBorder}
+            labelFontFamily={presentationTheme.labelFontFamily}
+            titleFontFamily={presentationTheme.titleFontFamily}
+            sceneTotalFrames={sceneTotalFrames}
+            targetIndex={targetIndex}
+            assetBaseUrl={assetBaseUrl}
+            getItemRevealFrame={getItemRevealFrame}
+          />
+        </AbsoluteFill>
+      </SceneTransitionWrapper>
+    );
+  }
+
+  // 0. AI ELEMENT-COMPOSED / VISUAL METAPHOR SCENE
+  if (scene.template === 'element-composed' || scene.diagramData?.metaphorScene) {
+    const metaphorSpec = scene.diagramData?.metaphorScene;
     const hasFullViewportElement = (scene.remotionPrimitives || []).some((id) => isFullViewportPrimitive(id));
     return (
       <SceneTransitionWrapper
@@ -255,7 +296,21 @@ export const SceneRenderer: React.FC<SceneRendererProps> = ({
           }}
         >
           {renderHeader()}
-          {!hasFullViewportElement && (
+          {metaphorSpec ? (
+            <MetaphorStage
+              spec={metaphorSpec}
+              script={scene.script}
+              title={scene.title}
+              keyPoints={scene.keyPoints}
+              accentColor={accent}
+              secondaryAccent={presentationTheme.secondaryAccent}
+              panelSurface={presentationTheme.panelSurface}
+              panelBorder={presentationTheme.panelBorder}
+              labelFontFamily={presentationTheme.labelFontFamily}
+              titleFontFamily={presentationTheme.titleFontFamily}
+              sceneTotalFrames={sceneTotalFrames}
+            />
+          ) : !hasFullViewportElement && (
             <div
               style={{
                 flex: 1,
@@ -280,7 +335,7 @@ export const SceneRenderer: React.FC<SceneRendererProps> = ({
                   gap: 18,
                 }}
               >
-                {scene.keyPoints.slice(0, 4).map((point, idx) => {
+                {scene.keyPoints.slice(0, 3).map((point, idx) => {
                   const revealStart = getItemRevealFrame(idx, Math.max(1, scene.keyPoints.length), idx * 10);
                   const p = spring({
                     frame: Math.max(0, frame - revealStart),
@@ -294,10 +349,10 @@ export const SceneRenderer: React.FC<SceneRendererProps> = ({
                       style={{
                         display: 'flex',
                         alignItems: 'flex-start',
-                        gap: 16,
+                        gap: 18,
                         opacity: p,
                         transform: `translateX(${interpolate(p, [0, 1], [-18, 0])}px)`,
-                        padding: '12px 16px',
+                        padding: '16px 20px',
                         borderRadius: Math.max(4, presentationTheme.panelRadius - 2),
                         backgroundColor: isFocused ? `${accent}1A` : 'rgba(15, 23, 42, 0.42)',
                         border: `1px solid ${isFocused ? `${accent}77` : 'rgba(148, 163, 184, 0.16)'}`,
@@ -305,8 +360,8 @@ export const SceneRenderer: React.FC<SceneRendererProps> = ({
                     >
                       <div
                         style={{
-                          width: 30,
-                          height: 30,
+                          width: 36,
+                          height: 36,
                           borderRadius: '50%',
                           backgroundColor: isFocused ? accent : `${accent}26`,
                           color: isFocused ? '#030712' : accent,
@@ -314,7 +369,7 @@ export const SceneRenderer: React.FC<SceneRendererProps> = ({
                           alignItems: 'center',
                           justifyContent: 'center',
                           fontFamily: presentationTheme.labelFontFamily,
-                          fontSize: 15,
+                          fontSize: 17,
                           fontWeight: 800,
                           flexShrink: 0,
                         }}
@@ -324,10 +379,10 @@ export const SceneRenderer: React.FC<SceneRendererProps> = ({
                       <div
                         style={{
                           fontFamily: presentationTheme.titleFontFamily,
-                          fontSize: 24,
-                          fontWeight: isFocused ? 750 : 600,
+                          fontSize: 30,
+                          fontWeight: isFocused ? 800 : 650,
                           color: isFocused ? '#F8FAFC' : '#CBD5E1',
-                          lineHeight: 1.38,
+                          lineHeight: 1.35,
                         }}
                       >
                         {point}
@@ -343,9 +398,17 @@ export const SceneRenderer: React.FC<SceneRendererProps> = ({
     );
   }
 
-  // 1. TITLE HERO
+  // 1. COVER PAGE (TITLE HERO)
   if (scene.template === 'title-hero') {
-    const heroScale = spring({ frame, fps, config: { damping: 16, stiffness: 100 } });
+    const heroScale = spring({ frame, fps, config: { damping: 16, stiffness: 110, mass: 0.8 } });
+    const barWidth = interpolate(heroScale, [0, 1], [0, 220]);
+    const roadmapItems = (scene.diagramData?.chapterList?.length ? scene.diagramData.chapterList : scene.keyPoints).slice(0, 4);
+    const metaPills = [
+      scene.diagramData?.courseDurationLabel,
+      scene.diagramData?.totalChapters ? `${scene.diagramData.totalChapters} 大章節` : undefined,
+      scene.diagramData?.courseAudienceLabel,
+    ].filter((v): v is string => Boolean(v && v.trim()));
+
     return (
       <SceneTransitionWrapper
         sceneIndex={scene.index}
@@ -358,33 +421,75 @@ export const SceneRenderer: React.FC<SceneRendererProps> = ({
             display: 'flex',
             flexDirection: 'column',
             justifyContent: 'center',
-            fontFamily: 'Inter, "Noto Sans TC", system-ui, sans-serif',
+            fontFamily: presentationTheme.titleFontFamily,
             zIndex: 10,
             transform: `scale(${cameraBreath})`,
           }}
         >
-          <div
+          {/* Decorative geometric ring on right for strong cover presence */}
+          <svg
+            viewBox="0 0 500 500"
             style={{
-              transform: `scale(${interpolate(heroScale, [0, 1], [0.94, 1])})`,
-              opacity: headerOpacity,
+              position: 'absolute',
+              right: 54,
+              top: '50%',
+              width: 440,
+              height: 440,
+              transform: `translateY(-50%) rotate(${frame * 0.35}deg)`,
+              opacity: 0.22,
+              pointerEvents: 'none',
             }}
           >
-            <div
-              style={{
-                display: 'inline-block',
-                padding: '10px 22px',
-                borderRadius: 999,
-                backgroundColor: `${accent}20`,
-                border: `1px solid ${accent}88`,
-                color: accent,
-                fontSize: 20,
-                fontWeight: 700,
-                letterSpacing: '0.1em',
-                marginBottom: 28,
-              }}
-            >
-              {meta.label}
+            <circle cx={250} cy={250} r={210} fill="none" stroke={accent} strokeWidth={2} strokeDasharray="14 14" />
+            <circle cx={250} cy={250} r={154} fill="none" stroke={presentationTheme.secondaryAccent} strokeWidth={2.5} strokeDasharray="40 20" />
+            <circle cx={250} cy={250} r={96} fill="none" stroke={accent} strokeWidth={1.5} />
+          </svg>
+
+          <div
+            style={{
+              transform: `translateY(${interpolate(heroScale, [0, 1], [24, 0])}px)`,
+              opacity: headerOpacity,
+              position: 'relative',
+              zIndex: 2,
+            }}
+          >
+            {/* Top metadata pills */}
+            <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 14, marginBottom: 28 }}>
+              <div
+                style={{
+                  padding: '9px 22px',
+                  borderRadius: 999,
+                  backgroundColor: `${accent}24`,
+                  border: `1.5px solid ${accent}99`,
+                  color: accent,
+                  fontFamily: presentationTheme.labelFontFamily,
+                  fontSize: 19,
+                  fontWeight: 800,
+                  letterSpacing: '0.1em',
+                }}
+              >
+                {meta.label}
+              </div>
+              {metaPills.map((pill) => (
+                <div
+                  key={pill}
+                  style={{
+                    padding: '9px 18px',
+                    borderRadius: 999,
+                    backgroundColor: presentationTheme.panelSurface,
+                    border: `1px solid ${presentationTheme.panelBorder}`,
+                    color: '#E2E8F0',
+                    fontFamily: presentationTheme.labelFontFamily,
+                    fontSize: 18,
+                    fontWeight: 700,
+                  }}
+                >
+                  {pill}
+                </div>
+              ))}
             </div>
+
+            {/* Huge Course Title */}
             <h1
               style={{
                 fontSize: heroTitleFontSize,
@@ -392,72 +497,502 @@ export const SceneRenderer: React.FC<SceneRendererProps> = ({
                 fontWeight: presentationTheme.titleWeight,
                 color: '#FFFFFF',
                 letterSpacing: presentationTheme.titleLetterSpacing,
-                lineHeight: 1.12,
+                lineHeight: 1.1,
                 margin: 0,
-                marginBottom: 28,
-                maxWidth: 1450,
+                marginBottom: 20,
+                maxWidth: 1380,
               }}
             >
               {scene.title}
             </h1>
+
+            {/* Subtitle + animated accent bar */}
+            {scene.subtitle && (
+              <div
+                style={{
+                  fontSize: 30,
+                  fontWeight: 600,
+                  color: '#CBD5E1',
+                  lineHeight: 1.4,
+                  maxWidth: 1200,
+                  marginBottom: 22,
+                }}
+              >
+                {scene.subtitle}
+              </div>
+            )}
             <div
               style={{
-                display: 'grid',
-                gridTemplateColumns: 'repeat(3, minmax(0, 1fr))',
-                gap: 24,
-                marginTop: 42,
+                width: barWidth,
+                height: 6,
+                borderRadius: 999,
+                background: `linear-gradient(90deg, ${accent}, ${presentationTheme.secondaryAccent})`,
+                marginBottom: 42,
+              }}
+            />
+
+            {/* Course Chapter Roadmap */}
+            {roadmapItems.length > 0 && (
+              <div
+                style={{
+                  display: 'grid',
+                  gridTemplateColumns: `repeat(${Math.min(4, roadmapItems.length)}, minmax(0, 1fr))`,
+                  gap: 20,
+                }}
+              >
+                {roadmapItems.map((pt, i) => {
+                  const cardSpring = spring({
+                    frame: Math.max(0, frame - (6 + i * 5)),
+                    fps,
+                    config: springConfig,
+                  });
+                  return (
+                    <div
+                      key={`${pt}-${i}`}
+                      style={{
+                        transform: `translateY(${interpolate(cardSpring, [0, 1], [28, 0])}px)`,
+                        opacity: cardSpring,
+                        backgroundColor: presentationTheme.panelSurface,
+                        border: `1px solid ${presentationTheme.panelBorder}`,
+                        borderTop: `4px solid ${i === 0 ? accent : presentationTheme.secondaryAccent}`,
+                        borderRadius: Math.max(10, presentationTheme.panelRadius),
+                        padding: '22px 24px',
+                        boxShadow: '0 16px 38px rgba(2, 6, 23, 0.36)',
+                      }}
+                    >
+                      <div
+                        style={{
+                          color: accent,
+                          fontFamily: presentationTheme.labelFontFamily,
+                          fontSize: 16,
+                          fontWeight: 800,
+                          letterSpacing: '0.1em',
+                          marginBottom: 10,
+                        }}
+                      >
+                        CHAPTER 0{i + 1}
+                      </div>
+                      <div style={{ color: '#F8FAFC', fontSize: 25, fontWeight: 800, lineHeight: 1.35 }}>
+                        {pt}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        </AbsoluteFill>
+      </SceneTransitionWrapper>
+    );
+  }
+
+  // 1B. CHAPTER TRANSITION PAGE (CHAPTER DIVIDER)
+  if (scene.template === 'chapter-divider') {
+    const enterSpring = spring({ frame, fps, config: { damping: 16, stiffness: 130, mass: 0.75 } });
+    const chapterNum = Math.max(1, scene.diagramData?.chapterNumber || 1);
+    const totalChapters = Math.max(chapterNum, scene.diagramData?.totalChapters || 4);
+    const chapterNumText = String(chapterNum).padStart(2, '0');
+    const chapterTitle = scene.diagramData?.chapterTitle || scene.title;
+    const dividerTitleSize = computeFittedFontSize(
+      chapterTitle,
+      1380,
+      presentationTheme.titleWeight,
+      54,
+      80,
+      presentationTheme.titleFontFamily
+    );
+    const chapterProgressPct = Math.min(100, Math.round((chapterNum / totalChapters) * 100));
+    const animatedBarPct = interpolate(enterSpring, [0, 1], [Math.max(0, chapterProgressPct - 20), chapterProgressPct]);
+
+    return (
+      <SceneTransitionWrapper
+        sceneIndex={scene.index}
+        sceneTotalFrames={sceneTotalFrames}
+        accentColor={accent}
+      >
+        <AbsoluteFill
+          style={{
+            padding: presentationTheme.scenePadding,
+            display: 'flex',
+            flexDirection: 'column',
+            justifyContent: 'center',
+            alignItems: 'center',
+            textAlign: 'center',
+            fontFamily: presentationTheme.titleFontFamily,
+            zIndex: 10,
+            transform: `scale(${cameraBreath})`,
+          }}
+        >
+          {/* Giant translucent chapter watermark */}
+          <div
+            style={{
+              position: 'absolute',
+              fontFamily: presentationTheme.labelFontFamily,
+              fontSize: 380,
+              fontWeight: 900,
+              color: accent,
+              opacity: 0.085 * enterSpring,
+              lineHeight: 1,
+              letterSpacing: '-0.04em',
+              userSelect: 'none',
+              pointerEvents: 'none',
+              transform: `scale(${interpolate(enterSpring, [0, 1], [0.9, 1.04])})`,
+            }}
+          >
+            {chapterNumText}
+          </div>
+
+          <div
+            style={{
+              position: 'relative',
+              zIndex: 2,
+              maxWidth: 1380,
+              width: '100%',
+              display: 'flex',
+              flexDirection: 'column',
+              alignItems: 'center',
+              opacity: enterSpring,
+              transform: `translateY(${interpolate(enterSpring, [0, 1], [28, 0])}px)`,
+            }}
+          >
+            {/* Chapter index pill */}
+            <div
+              style={{
+                padding: '10px 26px',
+                borderRadius: 999,
+                backgroundColor: `${accent}22`,
+                border: `1.5px solid ${accent}99`,
+                color: accent,
+                fontFamily: presentationTheme.labelFontFamily,
+                fontSize: 22,
+                fontWeight: 900,
+                letterSpacing: '0.16em',
+                marginBottom: 28,
               }}
             >
-              {scene.keyPoints.slice(0, 3).map((pt, i) => {
-                const cardSpring = spring({
-                  frame: Math.max(
-                    0,
-                    frame - getItemRevealFrame(i, scene.keyPoints.slice(0, 3).length, 4 + i * 4)
-                  ),
-                  fps,
-                  config: springConfig,
-                });
-                const isFocusedCard =
-                  allCues.length > 1 && i === targetIndex % Math.max(1, Math.min(3, scene.keyPoints.length));
-                const cardBorder =
-                  isFocusedCard && effect === 'glitch-alert'
-                    ? '#F59E0B'
-                    : isFocusedCard
-                    ? accent
-                    : `${accent}44`;
-                const focusScale = isFocusedCard
-                  ? interpolate(beatSpring, [0, 1], [0.98, 1.05])
-                  : allCues.length > 1
-                  ? 0.96
-                  : 1;
-                const cardOpacity = isFocusedCard || allCues.length <= 1 ? cardSpring : cardSpring * 0.5;
-                return (
-                  <div
-                    key={i}
-                    style={{
-                      transform: `translateY(${interpolate(cardSpring, [0, 1], [40, 0])}px) scale(${focusScale})`,
-                      opacity: cardOpacity,
-                      backgroundColor: isFocusedCard ? 'rgba(15, 30, 58, 0.94)' : 'rgba(15, 23, 42, 0.78)',
-                      border: `${isFocusedCard ? 2 : 1}px solid ${cardBorder}`,
-                      boxShadow: isFocusedCard ? `0 0 30px ${cardBorder}55` : 'none',
-                      borderRadius: 16,
-                      padding: '26px 28px',
-                    }}
-                  >
-                    <div style={{ color: isFocusedCard && effect === 'glitch-alert' ? '#FBBF24' : accent, fontSize: 16, fontWeight: 700, marginBottom: 10 }}>
-                      MODULE 0{i + 1} {isFocusedCard ? `• ${effectShortName} ▶` : ''}
-                    </div>
-                    <div style={{ color: '#E2E8F0', fontSize: 24, fontWeight: 600, lineHeight: 1.4 }}>
-                      <AnimatedMetricText
-                        text={pt}
-                        triggerFrame={isFocusedCard ? cueStartFrame : 4 + i * 4}
-                        highlightColor={isFocusedCard ? accent : undefined}
-                      />
-                    </div>
-                  </div>
-                );
-              })}
+              CHAPTER {chapterNumText} / {String(totalChapters).padStart(2, '0')}
             </div>
+
+            {/* Huge Chapter Title */}
+            <h1
+              style={{
+                fontSize: dividerTitleSize,
+                fontWeight: presentationTheme.titleWeight,
+                color: '#FFFFFF',
+                margin: 0,
+                marginBottom: 22,
+                lineHeight: 1.12,
+                letterSpacing: presentationTheme.titleLetterSpacing,
+              }}
+            >
+              {chapterTitle}
+            </h1>
+
+            {/* One-line chapter focus */}
+            {(scene.subtitle || scene.keyPoints[0]) && (
+              <div
+                style={{
+                  fontSize: 30,
+                  fontWeight: 600,
+                  color: '#CBD5E1',
+                  maxWidth: 1080,
+                  lineHeight: 1.45,
+                  marginBottom: 38,
+                }}
+              >
+                {scene.subtitle || scene.keyPoints[0]}
+              </div>
+            )}
+
+            {/* Chapter Progress Track */}
+            <div style={{ width: 640, display: 'flex', flexDirection: 'column', gap: 12 }}>
+              <div
+                style={{
+                  width: '100%',
+                  height: 10,
+                  borderRadius: 999,
+                  backgroundColor: 'rgba(148, 163, 184, 0.2)',
+                  overflow: 'hidden',
+                }}
+              >
+                <div
+                  style={{
+                    width: `${animatedBarPct}%`,
+                    height: '100%',
+                    borderRadius: 999,
+                    background: `linear-gradient(90deg, ${accent}, ${presentationTheme.secondaryAccent})`,
+                  }}
+                />
+              </div>
+              <div
+                style={{
+                  display: 'flex',
+                  justifyContent: 'space-between',
+                  fontFamily: presentationTheme.labelFontFamily,
+                  fontSize: 15,
+                  fontWeight: 700,
+                  color: '#94A3B8',
+                }}
+              >
+                <span>COURSE PROGRESS</span>
+                <span style={{ color: accent }}>{chapterProgressPct}%</span>
+              </div>
+            </div>
+          </div>
+        </AbsoluteFill>
+      </SceneTransitionWrapper>
+    );
+  }
+
+  // 1C. TRADEOFF SPECTRUM (Extremes vs Sweet Spot — inspired by 100Ω vs 10kΩ vs 1MΩ)
+  if (scene.template === 'tradeoff-spectrum') {
+    const spec = scene.diagramData?.tradeoffSpectrum || {
+      lowLabel: '太小 / 過激進',
+      lowValue: scene.keyPoints[0] || '極端低值',
+      lowIssue: '功耗或資源過載、邊界惡化',
+      optimalLabel: '剛剛好（甜蜜點）',
+      optimalValue: scene.keyPoints[1] || '最佳平衡點',
+      optimalBenefit: '穩定、省電、餘裕最均衡',
+      highLabel: '太大 / 過保守',
+      highValue: scene.keyPoints[2] || '極端高值',
+      highIssue: '反應太慢、易受雜訊或逾時影響',
+    };
+    const b0 = spring({ frame, fps, config: { damping: 16, stiffness: 150, mass: 0.7 } });
+    const b1 = spring({ frame: Math.max(0, frame - Math.round(sceneTotalFrames * 0.28)), fps, config: { damping: 16, stiffness: 150, mass: 0.7 } });
+    const b2 = spring({ frame: Math.max(0, frame - Math.round(sceneTotalFrames * 0.56)), fps, config: { damping: 14, stiffness: 170, mass: 0.65 } });
+    const pointerX = interpolate(b2, [0, 1], [18, 50]);
+
+    return (
+      <SceneTransitionWrapper
+        sceneIndex={scene.index}
+        sceneTotalFrames={sceneTotalFrames}
+        accentColor={accent}
+      >
+        <AbsoluteFill
+          style={{
+            padding: presentationTheme.scenePadding,
+            display: 'flex',
+            flexDirection: 'column',
+            justifyContent: 'space-between',
+            fontFamily: presentationTheme.titleFontFamily,
+            zIndex: 10,
+            transform: `scale(${cameraBreath})`,
+          }}
+        >
+          {renderHeader()}
+
+          {/* Three-Column Extremes vs Sweet Spot Stage */}
+          <div
+            style={{
+              flex: 1,
+              display: 'grid',
+              gridTemplateColumns: '1fr 1.22fr 1fr',
+              gap: 28,
+              alignItems: 'center',
+              marginTop: 12,
+              marginBottom: 16,
+            }}
+          >
+            {/* Left Extreme: Too Low / Too Small */}
+            <div
+              style={{
+                opacity: b0,
+                transform: `translateY(${interpolate(b0, [0, 1], [24, 0])}px)`,
+                backgroundColor: 'rgba(244, 63, 94, 0.1)',
+                border: '1.5px solid rgba(244, 63, 94, 0.5)',
+                borderTop: '5px solid #F43F5E',
+                borderRadius: 18,
+                padding: '30px 28px',
+                display: 'flex',
+                flexDirection: 'column',
+                gap: 14,
+              }}
+            >
+              <div style={{ color: '#FDA4AF', fontFamily: presentationTheme.labelFontFamily, fontSize: 18, fontWeight: 800, letterSpacing: '0.08em' }}>
+                ✕ {spec.lowLabel}
+              </div>
+              <div style={{ color: '#FFF1F2', fontSize: 54, fontWeight: 900, lineHeight: 1.08, fontVariantNumeric: 'tabular-nums' }}>
+                {spec.lowValue}
+              </div>
+              <div style={{ color: '#FECDD3', fontSize: 24, fontWeight: 600, lineHeight: 1.4 }}>
+                {spec.lowIssue}
+              </div>
+            </div>
+
+            {/* Center Hero: Optimal Sweet Spot */}
+            <div
+              style={{
+                opacity: 0.35 + b2 * 0.65,
+                transform: `scale(${interpolate(b2, [0, 1], [0.94, 1.04])})`,
+                backgroundColor: 'rgba(16, 185, 129, 0.16)',
+                border: '2.5px solid #10B981',
+                borderTop: '7px solid #10B981',
+                borderRadius: 22,
+                padding: '38px 34px',
+                boxShadow: '0 26px 64px rgba(16, 185, 129, 0.24)',
+                display: 'flex',
+                flexDirection: 'column',
+                gap: 16,
+                textAlign: 'center',
+              }}
+            >
+              <div style={{ color: '#6EE7B7', fontFamily: presentationTheme.labelFontFamily, fontSize: 20, fontWeight: 900, letterSpacing: '0.12em' }}>
+                ✓ {spec.optimalLabel}
+              </div>
+              <div style={{ color: '#FFFFFF', fontSize: 76, fontWeight: 900, lineHeight: 1.05, fontVariantNumeric: 'tabular-nums' }}>
+                {spec.optimalValue}
+              </div>
+              <div style={{ color: '#D1FAE5', fontSize: 27, fontWeight: 700, lineHeight: 1.4 }}>
+                {spec.optimalBenefit}
+              </div>
+            </div>
+
+            {/* Right Extreme: Too High / Too Large */}
+            <div
+              style={{
+                opacity: b1,
+                transform: `translateY(${interpolate(b1, [0, 1], [24, 0])}px)`,
+                backgroundColor: 'rgba(245, 158, 11, 0.1)',
+                border: '1.5px solid rgba(245, 158, 11, 0.5)',
+                borderTop: '5px solid #F59E0B',
+                borderRadius: 18,
+                padding: '30px 28px',
+                display: 'flex',
+                flexDirection: 'column',
+                gap: 14,
+              }}
+            >
+              <div style={{ color: '#FDE68A', fontFamily: presentationTheme.labelFontFamily, fontSize: 18, fontWeight: 800, letterSpacing: '0.08em' }}>
+                ✕ {spec.highLabel}
+              </div>
+              <div style={{ color: '#FFFBEB', fontSize: 54, fontWeight: 900, lineHeight: 1.08, fontVariantNumeric: 'tabular-nums' }}>
+                {spec.highValue}
+              </div>
+              <div style={{ color: '#FEF3C7', fontSize: 24, fontWeight: 600, lineHeight: 1.4 }}>
+                {spec.highIssue}
+              </div>
+            </div>
+          </div>
+
+          {/* Continuous Trade-Off Spectrum Gauge Bar */}
+          <div style={{ padding: '8px 24px 4px', opacity: b0 }}>
+            <div
+              style={{
+                position: 'relative',
+                height: 16,
+                borderRadius: 999,
+                background: 'linear-gradient(90deg, #F43F5E 0%, #10B981 50%, #F59E0B 100%)',
+              }}
+            >
+              <div
+                style={{
+                  position: 'absolute',
+                  left: `${pointerX}%`,
+                  top: '50%',
+                  width: 34,
+                  height: 34,
+                  borderRadius: '50%',
+                  backgroundColor: '#FFFFFF',
+                  border: '5px solid #10B981',
+                  transform: 'translate(-50%, -50%)',
+                  boxShadow: '0 0 24px rgba(16, 185, 129, 0.8)',
+                }}
+              />
+            </div>
+          </div>
+        </AbsoluteFill>
+      </SceneTransitionWrapper>
+    );
+  }
+
+  // 1D. GOLDEN QUOTE (Minimalist Giant-Typography Anchor Screen)
+  if (scene.template === 'golden-quote') {
+    const qSpring = spring({ frame, fps, config: { damping: 16, stiffness: 120, mass: 0.75 } });
+    const quoteText = scene.diagramData?.goldenQuote?.quote || scene.keyPoints[0] || scene.title;
+    const eyebrow = scene.diagramData?.goldenQuote?.eyebrow || 'KEY TAKEAWAY • 一句話記住';
+    const subtext = scene.diagramData?.goldenQuote?.subtext || scene.subtitle;
+    const quoteFontSize = computeFittedFontSize(
+      quoteText,
+      1460,
+      900,
+      50,
+      78,
+      presentationTheme.titleFontFamily
+    );
+
+    return (
+      <SceneTransitionWrapper
+        sceneIndex={scene.index}
+        sceneTotalFrames={sceneTotalFrames}
+        accentColor={accent}
+      >
+        <AbsoluteFill
+          style={{
+            padding: presentationTheme.scenePadding,
+            display: 'flex',
+            flexDirection: 'column',
+            justifyContent: 'center',
+            alignItems: 'center',
+            textAlign: 'center',
+            fontFamily: presentationTheme.titleFontFamily,
+            zIndex: 10,
+            transform: `scale(${cameraBreath})`,
+          }}
+        >
+          <div
+            style={{
+              maxWidth: 1460,
+              opacity: qSpring,
+              transform: `translateY(${interpolate(qSpring, [0, 1], [24, 0])}px)`,
+              display: 'flex',
+              flexDirection: 'column',
+              alignItems: 'center',
+              gap: 28,
+            }}
+          >
+            <div
+              style={{
+                padding: '10px 26px',
+                borderRadius: 999,
+                backgroundColor: `${accent}22`,
+                border: `1.5px solid ${accent}88`,
+                color: accent,
+                fontFamily: presentationTheme.labelFontFamily,
+                fontSize: 20,
+                fontWeight: 900,
+                letterSpacing: '0.16em',
+              }}
+            >
+              {eyebrow}
+            </div>
+
+            <div
+              style={{
+                fontSize: quoteFontSize,
+                fontWeight: 900,
+                color: '#FFFFFF',
+                lineHeight: 1.24,
+                letterSpacing: '-0.015em',
+                textShadow: `0 12px 42px ${accent}33`,
+              }}
+            >
+              「{quoteText}」
+            </div>
+
+            <div
+              style={{
+                width: interpolate(qSpring, [0, 1], [0, 260]),
+                height: 6,
+                borderRadius: 999,
+                background: `linear-gradient(90deg, ${accent}, ${presentationTheme.secondaryAccent})`,
+              }}
+            />
+
+            {subtext && (
+              <div style={{ fontSize: 28, fontWeight: 600, color: '#CBD5E1', maxWidth: 1120, lineHeight: 1.45 }}>
+                {subtext}
+              </div>
+            )}
           </div>
         </AbsoluteFill>
       </SceneTransitionWrapper>
@@ -1880,7 +2415,200 @@ export const SceneRenderer: React.FC<SceneRendererProps> = ({
     );
   }
 
-  // 6. DEBUG CHECKLIST / 7. SUMMARY TAKEAWAYS
+  // 6B. DEDICATED CONCLUSION PAGE (SUMMARY TAKEAWAYS)
+  if (scene.template === 'summary-takeaways') {
+    const takeaways = (scene.keyPoints.length > 0 ? scene.keyPoints : ['掌握核心技術名詞與原理', '善用日常比喻快速定位異常', '立即在實機或抓包環境驗證']).slice(0, 3);
+    const rawNextStep = scene.diagramData?.nextStepText;
+    const nextStepText =
+      (typeof rawNextStep === 'string' && rawNextStep.trim())
+        ? rawNextStep.trim()
+        : (typeof scene.diagramData?.visualCaption === 'string' && scene.diagramData.visualCaption.trim())
+        ? scene.diagramData.visualCaption.trim()
+        : '下一步：在實際測試環境抓包驗證並套用本日除錯邏輯';
+    const nextStepSpring = spring({
+      frame: Math.max(0, frame - 18),
+      fps,
+      config: { damping: 16, stiffness: 140, mass: 0.75 },
+    });
+
+    return (
+      <SceneTransitionWrapper
+        sceneIndex={scene.index}
+        sceneTotalFrames={sceneTotalFrames}
+        accentColor={accent}
+      >
+        <AbsoluteFill
+          style={{
+            padding: presentationTheme.scenePadding,
+            display: 'flex',
+            flexDirection: 'column',
+            justifyContent: 'space-between',
+            fontFamily: presentationTheme.titleFontFamily,
+            zIndex: 10,
+            transform: `scale(${cameraBreath})`,
+          }}
+        >
+          {/* Conclusion Header */}
+          <div style={{ opacity: headerOpacity, transform: `translateY(${headerY}px)` }}>
+            <div
+              style={{
+                display: 'inline-block',
+                padding: '8px 20px',
+                borderRadius: 999,
+                backgroundColor: 'rgba(16, 185, 129, 0.18)',
+                border: '1.5px solid rgba(16, 185, 129, 0.75)',
+                color: '#6EE7B7',
+                fontFamily: presentationTheme.labelFontFamily,
+                fontSize: 18,
+                fontWeight: 800,
+                letterSpacing: '0.14em',
+                marginBottom: 14,
+              }}
+            >
+              COURSE CONCLUSION • KEY TAKEAWAYS
+            </div>
+            <h1
+              style={{
+                fontSize: headerTitleFontSize,
+                fontWeight: presentationTheme.titleWeight,
+                color: '#FFFFFF',
+                margin: 0,
+                lineHeight: 1.14,
+                letterSpacing: presentationTheme.titleLetterSpacing,
+              }}
+            >
+              {scene.title}
+            </h1>
+          </div>
+
+          {/* 3 Big High-Contrast Takeaway Cards */}
+          <div
+            style={{
+              display: 'grid',
+              gridTemplateColumns: `repeat(${takeaways.length}, minmax(0, 1fr))`,
+              gap: 26,
+              flex: 1,
+              alignItems: 'center',
+              marginTop: 22,
+              marginBottom: 22,
+            }}
+          >
+            {takeaways.map((pt, i) => {
+              const p = spring({
+                frame: Math.max(0, frame - getItemRevealFrame(i, takeaways.length, 4 + i * 6)),
+                fps,
+                config: springConfig,
+              });
+              const isFocused = i === targetIndex % takeaways.length;
+              return (
+                <div
+                  key={`${pt}-${i}`}
+                  style={{
+                    height: '100%',
+                    maxHeight: 350,
+                    display: 'flex',
+                    flexDirection: 'column',
+                    justifyContent: 'space-between',
+                    backgroundColor: isFocused ? 'rgba(15, 30, 58, 0.92)' : presentationTheme.panelSurface,
+                    border: `${isFocused ? 2 : 1.5}px solid ${isFocused ? '#10B981' : presentationTheme.panelBorder}`,
+                    borderTop: `5px solid ${i === 0 ? accent : i === 1 ? presentationTheme.secondaryAccent : '#10B981'}`,
+                    borderRadius: Math.max(14, presentationTheme.panelRadius),
+                    padding: '30px 30px',
+                    opacity: p,
+                    transform: `translateY(${interpolate(p, [0, 1], [28, 0])}px) scale(${isFocused ? 1.02 : 1})`,
+                    boxShadow: isFocused ? '0 22px 48px rgba(16, 185, 129, 0.22)' : '0 16px 36px rgba(2, 6, 23, 0.38)',
+                  }}
+                >
+                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+                    <div
+                      style={{
+                        width: 52,
+                        height: 52,
+                        borderRadius: '50%',
+                        backgroundColor: isFocused ? '#10B981' : `${accent}24`,
+                        color: isFocused ? '#022C22' : accent,
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        fontFamily: presentationTheme.labelFontFamily,
+                        fontSize: 22,
+                        fontWeight: 900,
+                      }}
+                    >
+                      0{i + 1}
+                    </div>
+                    <span
+                      style={{
+                        fontFamily: presentationTheme.labelFontFamily,
+                        fontSize: 15,
+                        fontWeight: 800,
+                        color: isFocused ? '#6EE7B7' : '#94A3B8',
+                        letterSpacing: '0.08em',
+                      }}
+                    >
+                      TAKEAWAY
+                    </span>
+                  </div>
+                  <div
+                    style={{
+                      color: '#F8FAFC',
+                      fontSize: 30,
+                      fontWeight: 800,
+                      lineHeight: 1.38,
+                      marginTop: 18,
+                    }}
+                  >
+                    {pt}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+
+          {/* Bottom Next-Step Action Banner */}
+          <div
+            style={{
+              opacity: nextStepSpring,
+              transform: `translateY(${interpolate(nextStepSpring, [0, 1], [16, 0])}px)`,
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              gap: 20,
+              padding: '20px 30px',
+              borderRadius: 14,
+              background: `linear-gradient(90deg, rgba(16, 185, 129, 0.2), ${accent}18)`,
+              border: '1.5px solid rgba(16, 185, 129, 0.55)',
+            }}
+          >
+            <div
+              style={{
+                fontFamily: presentationTheme.labelFontFamily,
+                fontSize: 18,
+                fontWeight: 900,
+                color: '#6EE7B7',
+                letterSpacing: '0.12em',
+                flexShrink: 0,
+              }}
+            >
+              NEXT STEP ▶
+            </div>
+            <div
+              style={{
+                flex: 1,
+                fontSize: 26,
+                fontWeight: 800,
+                color: '#F8FAFC',
+              }}
+            >
+              {nextStepText}
+            </div>
+          </div>
+        </AbsoluteFill>
+      </SceneTransitionWrapper>
+    );
+  }
+
+  // 6. DEBUG CHECKLIST
   const activeCardIdx =
     allCues.length > 1
       ? targetIndex % Math.max(1, scene.keyPoints.length)

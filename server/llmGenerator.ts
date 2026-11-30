@@ -5,6 +5,7 @@ import {
   DOMAIN_META,
   getContentLanguage,
   LlmConfig,
+  MetaphorPresetId,
   PptxSlideData,
   RemotionEffect,
   RemotionPrimitive,
@@ -23,6 +24,16 @@ import {
   VIDEO_THEMES,
   type VideoThemeChoice,
 } from '../src/utils/videoThemes';
+import {
+  alignMetaphorWithScript,
+  ensureTechnicalThenMetaphorScript,
+  ensureUniqueMetaphorSpec,
+  inferMetaphorFromScript,
+  METAPHOR_PRESET_DESCRIPTIONS,
+  sanitizeMetaphorScene,
+  SVG_MOTION_ACTIONS,
+  SVG_MOTION_SHAPES,
+} from '../src/utils/metaphorInference';
 import { getAiElementPrompt, isAiSelectableSceneElement } from '../src/remotion/element-registry';
 import {
   isFullViewportPrimitive,
@@ -60,7 +71,8 @@ export interface RegenerateSceneParams {
   topic: string;
   rawText?: string;
   scene: SceneSpec;
-  action: 'sync-visual-to-script' | 'rewrite-script-no-read' | 'regenerate-both';
+  action: 'sync-visual-to-script' | 'rewrite-script-no-read' | 'regenerate-both' | 'custom-tweak';
+  customPrompt?: string;
   language?: ContentLanguage;
   odmMode?: boolean;
   llmConfig?: Partial<LlmConfig>;
@@ -69,6 +81,7 @@ export interface RegenerateSceneParams {
 interface LlmScenePayload {
   title: string;
   subtitle?: string;
+  chapterTitle?: string;
   durationSeconds: number;
   template: VisualTemplate;
   effect: RemotionEffect;
@@ -89,6 +102,7 @@ interface LlmPlanPayload {
 
 const VALID_TEMPLATES: VisualTemplate[] = [
   'title-hero',
+  'chapter-divider',
   'architecture-flow',
   'signal-waveform',
   'protocol-timeline',
@@ -105,6 +119,8 @@ const VALID_TEMPLATES: VisualTemplate[] = [
   'qam-constellation',
   'mlo-multilink',
   'rf-link-budget',
+  'tradeoff-spectrum',
+  'golden-quote',
   'element-composed',
   'summary-takeaways',
 ];
@@ -127,8 +143,12 @@ const AI_AUTO_TEMPLATES = new Set<VisualTemplate>([
   'rf-link-budget',
 ]);
 
+export type LlmTaskTier = 'planning' | 'fast';
+
 const DEFAULT_GNAI_URL = 'https://gnai.intel.com/api/providers/openai/v1';
-const DEFAULT_GNAI_MODEL = 'gpt-5-mini';
+const DEFAULT_PLANNING_MODEL = 'claude-opus-5-5';
+const DEFAULT_FAST_MODEL = 'gpt-5-mini';
+const DEFAULT_GNAI_MODEL = DEFAULT_FAST_MODEL;
 
 function sanitizeApiKey(raw?: string): string {
   if (!raw) return '';
@@ -145,17 +165,37 @@ function sanitizeApiKey(raw?: string): string {
   return token;
 }
 
-function resolveLlmConfig(override?: Partial<LlmConfig>): LlmConfig {
+export function resolveLlmConfig(
+  override?: Partial<LlmConfig>,
+  tier: LlmTaskTier = 'fast'
+): LlmConfig {
+  const baseUrl = (
+    override?.baseUrl ||
+    process.env.GNAI_URL ||
+    process.env.LLM_BASE_URL ||
+    DEFAULT_GNAI_URL
+  ).replace(/\/+$/, '');
+  const provider: LlmConfig['provider'] =
+    override?.provider || (/gnai\.intel\.com/i.test(baseUrl) ? 'intel-gnai' : 'openai-compatible');
+  const explicitKey = sanitizeApiKey(override?.apiKey);
+  const useExplicitModelOverride =
+    Boolean(override?.model?.trim()) &&
+    (Boolean(explicitKey) || provider === 'openai-compatible' || isLocalLlmEndpoint(baseUrl));
+
+  const tierDefaultModel =
+    tier === 'planning'
+      ? process.env.GNAI_PLANNING_MODEL ||
+        process.env.LLM_PLANNING_MODEL ||
+        DEFAULT_PLANNING_MODEL
+      : process.env.GNAI_FAST_MODEL ||
+        process.env.LLM_FAST_MODEL ||
+        process.env.GNAI_MODEL ||
+        process.env.LLM_MODEL ||
+        DEFAULT_FAST_MODEL;
+
   return {
-    provider: override?.provider || (/gnai\.intel\.com/i.test(
-      override?.baseUrl || process.env.GNAI_URL || process.env.LLM_BASE_URL || DEFAULT_GNAI_URL
-    ) ? 'intel-gnai' : 'openai-compatible'),
-    baseUrl: (
-      override?.baseUrl ||
-      process.env.GNAI_URL ||
-      process.env.LLM_BASE_URL ||
-      DEFAULT_GNAI_URL
-    ).replace(/\/+$/, ''),
+    provider,
+    baseUrl,
     apiKey: sanitizeApiKey(
       override?.apiKey ||
         process.env.GNAI_TOKEN ||
@@ -163,11 +203,7 @@ function resolveLlmConfig(override?: Partial<LlmConfig>): LlmConfig {
         process.env.OPENAI_API_KEY ||
         ''
     ),
-    model:
-      override?.model ||
-      process.env.GNAI_MODEL ||
-      process.env.LLM_MODEL ||
-      DEFAULT_GNAI_MODEL,
+    model: useExplicitModelOverride ? override!.model!.trim() : tierDefaultModel,
   };
 }
 
@@ -176,14 +212,19 @@ export function getEnvLlmStatus(): {
   source: 'env' | 'none';
   baseUrl: string;
   model: string;
+  planningModel: string;
+  fastModel: string;
 } {
-  const cfg = resolveLlmConfig();
-  const configured = Boolean(cfg.apiKey);
+  const fastCfg = resolveLlmConfig(undefined, 'fast');
+  const planningCfg = resolveLlmConfig(undefined, 'planning');
+  const configured = Boolean(fastCfg.apiKey);
   return {
     configured,
     source: configured ? 'env' : 'none',
-    baseUrl: cfg.baseUrl,
-    model: cfg.model,
+    baseUrl: fastCfg.baseUrl,
+    model: fastCfg.model,
+    planningModel: planningCfg.model,
+    fastModel: fastCfg.model,
   };
 }
 
@@ -335,25 +376,41 @@ function clampPrimitives(
   return inferPrimitivesFromScript(script, visualDescription).filter(isAllowed).slice(0, maxPrimitives);
 }
 
+function coerceDisplayText(value: unknown, maxLen = 90): string | undefined {
+  if (typeof value === 'string') {
+    const trimmed = value.trim();
+    return trimmed ? trimmed.slice(0, maxLen) : undefined;
+  }
+  if (value && typeof value === 'object') {
+    const parts = Object.values(value as Record<string, unknown>)
+      .filter((v): v is string => typeof v === 'string' && v.trim().length > 0)
+      .map((v) => v.trim());
+    if (parts.length > 0) return parts.join(' • ').slice(0, maxLen);
+  }
+  return undefined;
+}
+
 function limitDiagramDensity(diagramData: SceneDiagramData): SceneDiagramData {
   return {
     ...diagramData,
-    nodes: diagramData.nodes?.slice(0, 5),
+    nodes: diagramData.nodes?.slice(0, 4),
     waveformChannels: diagramData.waveformChannels?.slice(0, 3),
     protocolSteps: diagramData.protocolSteps?.slice(0, 4),
-    comparisonRows: diagramData.comparisonRows?.slice(0, 4),
-    packetFields: diagramData.packetFields?.slice(0, 6),
-    stateNodes: diagramData.stateNodes?.slice(0, 5),
-    stateTransitions: diagramData.stateTransitions?.slice(0, 5),
-    codeLines: diagramData.codeLines?.slice(0, 6),
-    kpiMetrics: diagramData.kpiMetrics?.slice(0, 4),
+    comparisonRows: diagramData.comparisonRows?.slice(0, 3),
+    packetFields: diagramData.packetFields?.slice(0, 5),
+    stateNodes: diagramData.stateNodes?.slice(0, 4),
+    stateTransitions: diagramData.stateTransitions?.slice(0, 4),
+    codeLines: diagramData.codeLines?.slice(0, 5),
+    kpiMetrics: diagramData.kpiMetrics?.slice(0, 3),
     faultBranches: diagramData.faultBranches?.slice(0, 3),
     simChannels: diagramData.simChannels?.slice(0, 3),
-    simPackets: diagramData.simPackets?.slice(0, 6),
-    ofdmRuBlocks: diagramData.ofdmRuBlocks?.slice(0, 6),
+    simPackets: diagramData.simPackets?.slice(0, 5),
+    ofdmRuBlocks: diagramData.ofdmRuBlocks?.slice(0, 5),
     mloLinks: diagramData.mloLinks?.slice(0, 3),
-    rfLinkStages: diagramData.rfLinkStages?.slice(0, 6),
-    visualCaption: diagramData.visualCaption?.slice(0, 90),
+    rfLinkStages: diagramData.rfLinkStages?.slice(0, 5),
+    visualCaption: coerceDisplayText(diagramData.visualCaption, 48),
+    nextStepText: coerceDisplayText(diagramData.nextStepText, 96),
+    chapterTitle: coerceDisplayText(diagramData.chapterTitle, 40),
   };
 }
 
@@ -479,6 +536,315 @@ function normalizeDurationsToTarget(scenes: LlmScenePayload[], targetSeconds: nu
     }
   }
   return durations;
+}
+
+/**
+ * For long-form tutorials (10–30 min), LLMs often hit output-token ceilings around 50–65 scenes,
+ * leaving each scene at 18–25s. This splits overlong (> 13s) multi-sentence scenes into crisp
+ * Part 1 (Technical Concept) + Part 2 (Everyday Metaphor / Practical Takeaway) scenes (~8–10s each).
+ */
+export function splitOverlongScenesForLongForm(
+  scenes: LlmScenePayload[],
+  targetSeconds: number
+): LlmScenePayload[] {
+  if (targetSeconds < 600 || scenes.length < 12) return scenes;
+
+  const initialDurations = normalizeDurationsToTarget(scenes, targetSeconds);
+  const expanded: LlmScenePayload[] = [];
+
+  scenes.forEach((scene, idx) => {
+    const dur = initialDurations[idx];
+    const isIntroOrOutro =
+      idx === 0 ||
+      idx === scenes.length - 1 ||
+      scene.template === 'title-hero' ||
+      scene.template === 'summary-takeaways';
+    if (isIntroOrOutro || dur <= 13) {
+      expanded.push({ ...scene, durationSeconds: dur });
+      return;
+    }
+
+    const sentences = (scene.script || '')
+      .split(/(?<=[。！？!?.])\s*/)
+      .map((s) => s.trim())
+      .filter(Boolean);
+
+    if (sentences.length < 2) {
+      expanded.push({ ...scene, durationSeconds: dur });
+      return;
+    }
+
+    // Prefer splitting right before the everyday metaphor sentence so Part 1 = Technical, Part 2 = Metaphor
+    const metaphorIdx = sentences.findIndex(
+      (s, si) => si > 0 && /就像|好比|想像|想象|宛如|比喻|像.{1,18}(一樣|一般|時|般)|think of|just like|imagine /i.test(s)
+    );
+    const splitAt = metaphorIdx > 0 ? metaphorIdx : Math.ceil(sentences.length / 2);
+    const firstScript = sentences.slice(0, splitAt).join(' ').trim();
+    const secondScript = sentences.slice(splitAt).join(' ').trim();
+    if (!firstScript || !secondScript) {
+      expanded.push({ ...scene, durationSeconds: dur });
+      return;
+    }
+
+    const firstDur = Math.max(5, Math.round(dur * 0.5));
+    const secondDur = Math.max(5, dur - firstDur);
+    const kp = Array.isArray(scene.keyPoints) ? scene.keyPoints : [];
+    const midKp = Math.max(1, Math.ceil(kp.length / 2));
+
+    expanded.push({
+      ...scene,
+      durationSeconds: firstDur,
+      script: firstScript,
+      keyPoints: kp.slice(0, midKp),
+    });
+
+    const baseTitle = (scene.title || `Scene ${idx + 1}`).replace(/（[一二12]）|\s*\([12]\/2\)$/, '').trim();
+    expanded.push({
+      ...scene,
+      title: `${baseTitle.slice(0, 10)}（圖解）`,
+      subtitle: scene.subtitle ? `${scene.subtitle} • 比喻深化` : '生活比喻與實務應用',
+      durationSeconds: secondDur,
+      script: secondScript,
+      keyPoints: kp.slice(midKp).length > 0 ? kp.slice(midKp) : kp.slice(0, 2),
+      template: scene.diagramData?.metaphorScene ? 'element-composed' : scene.template,
+    });
+  });
+
+  const finalDurations = normalizeDurationsToTarget(expanded, targetSeconds);
+  return expanded.map((s, i) => ({ ...s, durationSeconds: finalDurations[i] }));
+}
+
+/**
+ * Systematically enforces the 4-part tutorial video backbone on every generated course:
+ * 1) Cover Page (Scene 1, title-hero) with duration, audience, and chapter roadmap
+ * 2) Chapter Transition Pages (chapter-divider) before each chapter
+ * 3) Teaching Scenes tagged with chapterTitle
+ * 4) Conclusion Page (final scene, summary-takeaways) with takeaways + nextStepText
+ */
+export function ensureCourseStructure(
+  scenes: LlmScenePayload[],
+  options: {
+    topic: string;
+    subtitle?: string;
+    targetSeconds: number;
+    audience?: string;
+    language?: ContentLanguage;
+  }
+): LlmScenePayload[] {
+  if (scenes.length === 0) return scenes;
+  const isEn = options.language === 'en-US';
+  const durationMin = Math.max(1, Math.round(options.targetSeconds / 60));
+  const durationLabel = isEn ? `${durationMin} MIN COURSE` : `${durationMin} 分鐘精華課`;
+  const audienceLabel = options.audience?.trim() || (isEn ? 'Engineering Tutorial' : '工程師實戰入門');
+
+  const working: LlmScenePayload[] = scenes.map((s) => ({
+    ...s,
+    diagramData: s.diagramData ? { ...s.diagramData } : undefined,
+  }));
+
+  // 1. Guarantee Cover Page at index 0
+  if (working[0].template !== 'title-hero') {
+    working.unshift({
+      title: options.topic.slice(0, 22),
+      subtitle: options.subtitle || (isEn ? 'Concept, Metaphor & Practical Debugging' : '從技術原理、日常比喻到實戰除錯'),
+      durationSeconds: 5,
+      template: 'title-hero',
+      effect: 'zoom-focus',
+      visualDescription: '課程封面頁：主標題、課程時長與章節地圖。',
+      keyPoints: [],
+      script: isEn
+        ? `Welcome to ${options.topic}. Let's walk through the core concepts, everyday analogies, and practical debugging steps.`
+        : `歡迎來到「${options.topic}」。接下來我們將用先名詞、再比喻的方式，帶你一步步掌握核心原理與實務除錯。`,
+    });
+  } else {
+    working[0].template = 'title-hero';
+  }
+
+  // 2. Guarantee Conclusion Page at the end
+  const lastIdx = working.length - 1;
+  if (working[lastIdx].template !== 'summary-takeaways') {
+    working.push({
+      title: isEn ? 'Key Takeaways & Next Steps' : '課程總結與實作下一步',
+      subtitle: isEn ? 'Course Conclusion' : '重點回顧',
+      durationSeconds: 7,
+      template: 'summary-takeaways',
+      effect: 'cascade-reveal',
+      visualDescription: '強制結論頁：三個核心重點卡片與實作下一步行動條。',
+      keyPoints: isEn
+        ? ['Master core protocol terms', 'Use everyday analogies to debug', 'Verify with real captures']
+        : ['掌握核心技術名詞與機制', '善用日常比喻快速定位異常', '立即在實機抓包環境驗證'],
+      script: isEn
+        ? `To wrap up ${options.topic}, remember the three core takeaways on screen and try verifying them in your lab capture next.`
+        : `最後回顧今天「${options.topic}」的三個核心重點。建議你馬上到實機環境抓包驗證，把這套除錯邏輯真正內化。`,
+      diagramData: {
+        nextStepText: isEn
+          ? 'Next Step: Capture live traces and verify each checkpoint in your lab.'
+          : '實作下一步：開啟抓包工具驗證每個關鍵檢查點，套用本日除錯流程。',
+      },
+    });
+  } else {
+    working[lastIdx].template = 'summary-takeaways';
+    if (!working[lastIdx].diagramData?.nextStepText) {
+      working[lastIdx].diagramData = {
+        ...(working[lastIdx].diagramData || {}),
+        nextStepText: isEn
+          ? 'Next Step: Apply this checklist in your next lab debug session.'
+          : '實作下一步：將本日重點帶入實際抓包與板階除錯流程中驗證。',
+      };
+    }
+  }
+
+  // 3. Ensure Chapter Transition Pages (chapter-divider) exist before each chapter
+  const existingDividers = working.filter((s) => s.template === 'chapter-divider');
+  let structured: LlmScenePayload[] = working;
+
+  if (existingDividers.length === 0 && working.length >= 6) {
+    const cover = working[0];
+    const conclusion = working[working.length - 1];
+    const body = working.slice(1, -1);
+    const chapterCount = body.length >= 24 ? 4 : body.length >= 9 ? 3 : 2;
+    const chunkSize = Math.ceil(body.length / chapterCount);
+    const defaultChapterNames = isEn
+      ? ['Core Concepts & Architecture', 'Protocol Flow & Mechanics', 'Practical Analysis & Debugging', 'Best Practices & Verification']
+      : ['核心觀念與架構基礎', '協定流程與關鍵機制', '實戰案例與異常排查', '效能調校與驗證清單'];
+
+    const rebuilt: LlmScenePayload[] = [cover];
+    for (let c = 0; c < chapterCount; c++) {
+      const slice = body.slice(c * chunkSize, (c + 1) * chunkSize);
+      if (slice.length === 0) continue;
+      const inferredChapterName =
+        slice[0].chapterTitle?.trim() ||
+        defaultChapterNames[c] ||
+        (isEn ? `Chapter ${c + 1}` : `第 ${c + 1} 章`);
+      const leadSummary = slice
+        .slice(0, 2)
+        .map((s) => s.title)
+        .join(' • ');
+
+      rebuilt.push({
+        title: inferredChapterName,
+        subtitle: leadSummary.slice(0, 44),
+        chapterTitle: inferredChapterName,
+        durationSeconds: 4,
+        template: 'chapter-divider',
+        effect: 'cascade-reveal',
+        visualDescription: `章節過場頁：第 ${c + 1} 章 ${inferredChapterName}`,
+        keyPoints: [inferredChapterName],
+        script: isEn
+          ? `Chapter ${c + 1}: ${inferredChapterName}.`
+          : `接下來進入第 ${c + 1} 章：${inferredChapterName}。`,
+        diagramData: {
+          chapterNumber: c + 1,
+          totalChapters: chapterCount,
+          chapterTitle: inferredChapterName,
+        },
+      });
+
+      for (const item of slice) {
+        rebuilt.push({
+          ...item,
+          chapterTitle: item.chapterTitle || inferredChapterName,
+        });
+      }
+    }
+    rebuilt.push(conclusion);
+    structured = rebuilt;
+  } else if (existingDividers.length > 0) {
+    // Normalize chapter numbering & propagate chapterTitle to following scenes
+    const totalChapters = existingDividers.length;
+    let currentChapterNum = 0;
+    let currentChapterTitle = '';
+    structured = working.map((s) => {
+      if (s.template === 'chapter-divider') {
+        currentChapterNum += 1;
+        currentChapterTitle = s.diagramData?.chapterTitle || s.chapterTitle || s.title;
+        return {
+          ...s,
+          chapterTitle: currentChapterTitle,
+          diagramData: {
+            ...(s.diagramData || {}),
+            chapterNumber: currentChapterNum,
+            totalChapters,
+            chapterTitle: currentChapterTitle,
+          },
+        };
+      }
+      if (s.template !== 'title-hero' && s.template !== 'summary-takeaways' && currentChapterTitle) {
+        return {
+          ...s,
+          chapterTitle: s.chapterTitle || currentChapterTitle,
+        };
+      }
+      return s;
+    });
+  }
+
+  // 4. Populate Cover Page roadmap & course metadata from actual chapters
+  const chapterTitles = structured
+    .filter((s) => s.template === 'chapter-divider')
+    .map((s) => s.diagramData?.chapterTitle || s.title);
+
+  structured[0] = {
+    ...structured[0],
+    template: 'title-hero',
+    diagramData: {
+      ...(structured[0].diagramData || {}),
+      totalChapters: chapterTitles.length || undefined,
+      chapterList: chapterTitles.length > 0 ? chapterTitles.slice(0, 4) : structured[0].keyPoints.slice(0, 4),
+      courseDurationLabel: durationLabel,
+      courseAudienceLabel: audienceLabel,
+    },
+  };
+
+  // 5. Guarantee the cover page explicitly previews the 3 things the viewer will learn,
+  // regardless of whether the LLM (or the smart-fallback) already included it. This is
+  // deliberately applied to the cover ("title-hero") scene rather than the first teaching
+  // scene, so it never disturbs the technical-term-first-then-metaphor ordering required
+  // for every teaching scene.
+  const cover = structured[0];
+  const alreadyPreviewed = /三件事|three things you'll learn|three things: /i.test(cover.script || '');
+
+  if (!alreadyPreviewed) {
+    const learningItems: string[] = [];
+    const seen = new Set<string>();
+    const pushItem = (val?: string) => {
+      const cleaned = (val || '').replace(/[「」『』]/g, '').trim();
+      if (cleaned && !seen.has(cleaned) && learningItems.length < 3) {
+        seen.add(cleaned);
+        learningItems.push(cleaned);
+      }
+    };
+
+    chapterTitles.forEach((t) => pushItem(t));
+    if (learningItems.length < 3) {
+      structured
+        .filter(
+          (s) =>
+            s.template !== 'chapter-divider' &&
+            s.template !== 'title-hero' &&
+            s.template !== 'summary-takeaways'
+        )
+        .forEach((s) => {
+          pushItem(s.chapterTitle || s.title);
+          (s.keyPoints || []).forEach((kp) => pushItem(kp));
+        });
+    }
+    while (learningItems.length < 3) {
+      pushItem(isEn ? 'how to apply it in real-world practice' : '如何應用在實務場景中');
+    }
+
+    const previewSentence = isEn
+      ? `In this video, you'll learn three things: first, ${learningItems[0]}; second, ${learningItems[1]}; and third, ${learningItems[2]}.`
+      : `這部影片你將學到三件事：第一，${learningItems[0]}；第二，${learningItems[1]}；第三，${learningItems[2]}。`;
+
+    cover.script = `${(cover.script || '').trim()} ${previewSentence}`.trim();
+
+    const langMeta = getContentLanguage(options.language || DEFAULT_CONTENT_LANGUAGE);
+    const estimatedSeconds = Math.ceil(cover.script.length / Math.max(1, langMeta.charsPerSecond) + 1);
+    cover.durationSeconds = Math.max(cover.durationSeconds || 0, estimatedSeconds);
+  }
+
+  return structured;
 }
 
 async function postJsonWithTlsFallback(
@@ -793,7 +1159,7 @@ function buildSmartFallbackDiagram(
     return {
       visualCaption: `${shortTopic} QAM 星座圖與 EVM / SNR`,
       qamOrder: 64,
-      qamSnrDb: 34.5,
+      qamSnrDb: 28,
       qamEvmDb: -35.2,
     };
   }
@@ -832,7 +1198,7 @@ function buildSmartFallbackDiagram(
 function generateFallbackPlan(params: ResolvedGeneratePlanParams): LlmPlanPayload {
   const { topic, durationSeconds, domain, rawText } = params;
   const meta = DOMAIN_META[domain];
-  const sceneCount = Math.max(3, Math.min(48, Math.round(durationSeconds / 10)));
+  const sceneCount = Math.max(3, Math.min(120, Math.round(durationSeconds / 10)));
 
   const blueprints: {
     title: string;
@@ -914,7 +1280,7 @@ function generateFallbackPlan(params: ResolvedGeneratePlanParams): LlmPlanPayloa
         ? `結合您提供的技術筆記重點，${bp.script}`
         : bp.script;
     const spokenContext = params.odmMode
-      ? `先用生活情境理解「${topic}」：把它想成一個有入口、規則、流量和例外狀況的系統。專業術語只是用來準確描述這些步驟。${contextHint}`
+      ? `${contextHint} 用生活例子來想，這就像日常門禁或交通動線一樣，每個技術名詞都對應到一個具體的檢查關卡。`
       : contextHint;
 
     selected.push({
@@ -943,9 +1309,7 @@ function generateFallbackPlan(params: ResolvedGeneratePlanParams): LlmPlanPayloa
 }
 
 const DIVERSE_TEMPLATE_ROTATION: VisualTemplate[] = [
-  'title-hero',
   'architecture-flow',
-  'signal-waveform',
   'protocol-timeline',
   'comparison-matrix',
   'debug-checklist',
@@ -954,15 +1318,88 @@ const DIVERSE_TEMPLATE_ROTATION: VisualTemplate[] = [
   'code-log',
   'kpi-metrics',
   'fault-tree',
-  'packet-simulator',
-  'ofdm-spectrum',
-  'beamforming-array',
-  'qam-constellation',
   'element-composed',
-  'mlo-multilink',
-  'rf-link-budget',
-  'summary-takeaways',
 ];
+
+const PHYSICAL_TEMPLATE_CONTENT_GUARDS: Partial<Record<VisualTemplate, RegExp>> = {
+  'signal-waveform':
+    /(波形|示波器|眼圖|雜訊|漣波|時脈|電壓|壓降|抖動|過衝|振鈴|頻率|類比|載波|waveform|oscilloscope|eye diagram|noise|ripple|clock|voltage|droop|jitter|overshoot|ringing|analog|sine|sinusoid|s11|s21|refclk)/i,
+  'packet-simulator':
+    /(多通道.*封包|封包模擬|模擬傳輸|重傳.*通道|packet sim|multi-channel packet|channel.*packet|2\.4\s*ghz|5\s*ghz|6\s*ghz|無線通道)/i,
+  'ofdm-spectrum': /(ofdm|ofdma|副載波|subcarrier|resource unit|preamble puncturing|頻譜分配)/i,
+  'beamforming-array': /(波束成形|相控陣列|beamforming|phased array|null steering|陣列天線)/i,
+  'qam-constellation': /(星座圖|qam|evm|constellation|i\/q|調變階數)/i,
+  'mlo-multilink': /(mlo|多鏈路|multi-link|emlsr|str.*link|三頻聚合)/i,
+  'rf-link-budget': /(鏈路預算|link budget|fspl|路徑損耗|path loss|接收靈敏度|link margin|dbm)/i,
+};
+
+export function hasMatchingDiagramData(template: VisualTemplate, data?: SceneDiagramData): boolean {
+  if (!data) return false;
+  switch (template) {
+    case 'architecture-flow':
+      return Boolean(data.nodes?.length);
+    case 'signal-waveform':
+      return Boolean(data.waveformChannels?.length);
+    case 'protocol-timeline':
+      return Boolean(data.protocolSteps?.length);
+    case 'comparison-matrix':
+      return Boolean(data.comparisonRows?.length);
+    case 'packet-frame':
+      return Boolean(data.packetFields?.length);
+    case 'state-machine':
+      return Boolean(data.stateNodes?.length);
+    case 'code-log':
+      return Boolean(data.codeLines?.length);
+    case 'kpi-metrics':
+      return Boolean(data.kpiMetrics?.length);
+    case 'fault-tree':
+      return Boolean(data.faultBranches?.length);
+    case 'packet-simulator':
+      return Boolean(data.simChannels?.length || data.simPackets?.length);
+    case 'ofdm-spectrum':
+      return Boolean(data.ofdmRuBlocks?.length);
+    case 'beamforming-array':
+      return typeof data.beamformingElements === 'number' || typeof data.beamformingTargetAngleDeg === 'number';
+    case 'qam-constellation':
+      return typeof data.qamOrder === 'number';
+    case 'mlo-multilink':
+      return Boolean(data.mloLinks?.length);
+    case 'rf-link-budget':
+      return Boolean(data.rfLinkStages?.length);
+    case 'tradeoff-spectrum':
+      return Boolean(data.tradeoffSpectrum);
+    case 'golden-quote':
+      return Boolean(data.goldenQuote?.quote);
+    case 'title-hero':
+    case 'chapter-divider':
+    case 'debug-checklist':
+    case 'summary-takeaways':
+    case 'element-composed':
+    case 'pptx-slide':
+      return true;
+    default:
+      return false;
+  }
+}
+
+export function enforceSemanticTemplateCompatibility(
+  template: VisualTemplate,
+  contentContext: string
+): VisualTemplate {
+  const guard = PHYSICAL_TEMPLATE_CONTENT_GUARDS[template];
+  if (!guard || guard.test(contentContext)) {
+    return template;
+  }
+  const inferred = inferTemplateFromScript(contentContext, 'architecture-flow');
+  const inferredGuard = PHYSICAL_TEMPLATE_CONTENT_GUARDS[inferred];
+  if (inferred !== template && (!inferredGuard || inferredGuard.test(contentContext))) {
+    return inferred;
+  }
+  if (/(時序|步驟|流程|交握|握手|交換|handshake|timeline|exchange|nonce|step)/i.test(contentContext)) {
+    return 'protocol-timeline';
+  }
+  return 'architecture-flow';
+}
 
 const DIVERSE_EFFECT_ROTATION: RemotionEffect[] = [
   'signal-pulse',
@@ -976,16 +1413,34 @@ const DIVERSE_EFFECT_ROTATION: RemotionEffect[] = [
 function chooseDiverseTemplate(
   desired: VisualTemplate,
   idx: number,
-  previousTemplates: VisualTemplate[]
+  previousTemplates: VisualTemplate[],
+  hasMatchedData = false
 ): VisualTemplate {
-  if (AI_AUTO_TEMPLATES.has(desired) || desired === 'element-composed') return desired;
+  if (
+    AI_AUTO_TEMPLATES.has(desired) ||
+    desired === 'tradeoff-spectrum' ||
+    desired === 'golden-quote' ||
+    desired === 'element-composed' ||
+    desired === 'chapter-divider' ||
+    desired === 'summary-takeaways'
+  ) {
+    return desired;
+  }
   if (idx === 0) return desired === 'pptx-slide' ? 'title-hero' : desired;
 
-  const recent = previousTemplates.slice(-3);
-  if (!recent.includes(desired)) return desired;
+  if (hasMatchedData) {
+    const lastTwo = previousTemplates.slice(-2);
+    if (lastTwo.length < 2 || !lastTwo.every((t) => t === desired)) {
+      return desired;
+    }
+  } else {
+    const recent = previousTemplates.slice(-3);
+    if (!recent.includes(desired)) return desired;
+  }
 
-  // Auto and manual domain labels do not control scene animation choices.
-  // Rotate through the full template palette based on variety instead.
+  const recent = previousTemplates.slice(-3);
+  // Rotate only through domain-agnostic general templates to avoid injecting
+  // physical-signal or RF templates into unrelated scenes.
   const candidates = DIVERSE_TEMPLATE_ROTATION;
   const start = idx % candidates.length;
   for (let offset = 0; offset < candidates.length; offset++) {
@@ -1011,51 +1466,118 @@ function chooseDiverseEffect(
   return desired;
 }
 
+const METAPHOR_PROMOTABLE_TEMPLATES = new Set<VisualTemplate>([
+  'element-composed',
+  'architecture-flow',
+  'debug-checklist',
+]);
+
 function toSceneSpecs(
   payload: LlmPlanPayload,
   domain: TechDomain,
   defaultTtsProvider: TtsProvider,
   topic: string,
   colorPalette?: string[],
-  outlineText?: string
+  outlineText?: string,
+  language: ContentLanguage = DEFAULT_CONTENT_LANGUAGE
 ): SceneSpec[] {
   const meta = DOMAIN_META[domain];
-  const voiceId = defaultTtsProvider === 'ming-3.0' ? 'ming-tech-zh-en' : 'formosa-pro-tw';
+  const voiceId =
+    defaultTtsProvider === 'ming-3.0'
+      ? 'ming-tech-zh-en'
+      : defaultTtsProvider === 'omnivoice'
+      ? 'default'
+      : 'formosa-pro-tw';
   const total = payload.scenes.length;
   const now = Date.now();
 
   const previousTemplates: VisualTemplate[] = [];
   const previousEffects: RemotionEffect[] = [];
+  const usedMetaphorPresets = new Set<MetaphorPresetId>();
 
   return payload.scenes.map((raw, idx) => {
     const clampedTemplate = clampTemplate(raw.template, idx, total);
-    const script = (raw.script || raw.title || '').trim();
-    const visualContext = [raw.title, raw.subtitle, script, raw.visualDescription].filter(Boolean).join(' ');
-    const inferredTemplate = inferTemplateFromScript(visualContext, clampedTemplate);
-    const desiredTemplate = AI_AUTO_TEMPLATES.has(inferredTemplate) ? inferredTemplate : clampedTemplate;
-    const selectedTemplate = chooseDiverseTemplate(desiredTemplate, idx, previousTemplates);
-    const template = normalizeBluetoothTemplate(selectedTemplate, script, domain);
+    const rawScript = (raw.script || raw.title || '').trim();
+    const keyPoints = Array.isArray(raw.keyPoints) && raw.keyPoints.length > 0
+      ? raw.keyPoints.slice(0, 3).map((k) => String(k).slice(0, 28))
+      : ['核心架構指標', '實機量測驗證'];
+    const enforcedScript = ensureTechnicalThenMetaphorScript({
+      script: rawScript,
+      title: raw.title || `Scene ${idx + 1}`,
+      template: clampedTemplate,
+      keyPoints,
+      language,
+    });
+    const script = enforcedScript.script;
+    const explicitMetaphor = sanitizeMetaphorScene(raw.diagramData?.metaphorScene);
+    const shouldInferVisualMetaphor =
+      !explicitMetaphor &&
+      METAPHOR_PROMOTABLE_TEMPLATES.has(clampedTemplate);
+    const inferredMetaphor = shouldInferVisualMetaphor
+      ? inferMetaphorFromScript(script, raw.title, keyPoints)
+      : undefined;
+    const rawMetaphor = explicitMetaphor || inferredMetaphor;
+    const metaphorScene = rawMetaphor
+      ? ensureUniqueMetaphorSpec(rawMetaphor, usedMetaphorPresets, script, raw.title, keyPoints)
+      : undefined;
+    const contentContext = [raw.title, raw.subtitle, script, ...keyPoints].filter(Boolean).join(' ');
+    const inferredTemplate = inferTemplateFromScript(contentContext, clampedTemplate);
+    const rawDesiredTemplate: VisualTemplate =
+      idx === 0 && clampedTemplate === 'title-hero'
+        ? 'title-hero'
+        : clampedTemplate === 'chapter-divider'
+        ? 'chapter-divider'
+        : idx === total - 1 && clampedTemplate === 'summary-takeaways'
+        ? 'summary-takeaways'
+        : metaphorScene
+        ? 'element-composed'
+        : AI_AUTO_TEMPLATES.has(inferredTemplate)
+        ? inferredTemplate
+        : clampedTemplate;
+    const desiredTemplate = enforceSemanticTemplateCompatibility(rawDesiredTemplate, contentContext);
+    const hasMatchedRawData = hasMatchingDiagramData(desiredTemplate, raw.diagramData);
+    const selectedTemplate = chooseDiverseTemplate(
+      desiredTemplate,
+      idx,
+      previousTemplates,
+      hasMatchedRawData
+    );
+    const normalizedTemplate =
+      desiredTemplate === 'title-hero' ||
+      desiredTemplate === 'chapter-divider' ||
+      desiredTemplate === 'summary-takeaways'
+        ? desiredTemplate
+        : metaphorScene
+        ? 'element-composed'
+        : normalizeBluetoothTemplate(selectedTemplate, script, domain);
+    const template = enforceSemanticTemplateCompatibility(normalizedTemplate, contentContext);
     const clampedEffect = clampEffect(raw.effect, template, script);
     const effect = chooseDiverseEffect(clampedEffect, idx, previousEffects);
     previousTemplates.push(template);
     previousEffects.push(effect);
-    const diagramData = limitDiagramDensity(
-      raw.diagramData && Object.keys(raw.diagramData).length > 0
-        ? raw.diagramData
+    const hasValidRawDiagram =
+      raw.diagramData &&
+      Object.keys(raw.diagramData).length > 0 &&
+      hasMatchingDiagramData(template, raw.diagramData);
+    const baseDiagram = limitDiagramDensity(
+      hasValidRawDiagram
+        ? raw.diagramData!
         : buildSmartFallbackDiagram(topic, domain, template, effect, script)
     );
+    const diagramData = metaphorScene
+      ? { ...baseDiagram, metaphorScene }
+      : baseDiagram;
 
     return {
       id: `scene-${now}-${idx}`,
       index: idx,
       title: raw.title || `Scene ${idx + 1}`,
       subtitle: raw.subtitle || `${meta.badge} • SCENE ${idx + 1}`,
+      chapterTitle: raw.chapterTitle || raw.diagramData?.chapterTitle,
       domain,
       template,
       durationSeconds: Math.max(3, Math.round(raw.durationSeconds || 8)),
-      keyPoints: Array.isArray(raw.keyPoints) && raw.keyPoints.length > 0
-        ? raw.keyPoints.slice(0, 4).map((k) => String(k).slice(0, 48))
-        : ['核心架構指標', '實機量測驗證'],
+      keyPoints,
       script,
       captions: generateCaptionsFromScript(script, Math.max(3, Math.round(raw.durationSeconds || 8))),
       visualDescription: raw.visualDescription || `Remotion ${template} 搭配 ${effect} 特效`,
@@ -1113,6 +1635,7 @@ async function generatePptxPlan(
   params: ResolvedGeneratePlanParams,
   pptxSlides: PptxSlideData[],
   cfg: LlmConfig,
+  fastCfg: LlmConfig,
   canCallLlm: boolean
 ): Promise<{
   title: string;
@@ -1124,7 +1647,12 @@ async function generatePptxPlan(
   const provider = params.defaultTtsProvider || 'openformosa';
   const language = getContentLanguage(params.language || DEFAULT_CONTENT_LANGUAGE);
   const meta = DOMAIN_META[params.domain];
-  const voiceId = provider === 'ming-3.0' ? 'ming-tech-zh-en' : 'formosa-pro-tw';
+  const voiceId =
+    provider === 'ming-3.0'
+      ? 'ming-tech-zh-en'
+      : provider === 'omnivoice'
+      ? 'default'
+      : 'formosa-pro-tw';
   const targetDuration = Math.max(
     pptxSlides.length * 3,
     Math.min(1800, Math.round(params.durationSeconds || pptxSlides.length * 10))
@@ -1267,7 +1795,7 @@ ${JSON.stringify(slideSummaries, null, 2)}`;
     subtitle: `${pptxSlides.length} 張投影片 • 100% 原版視覺還原`,
     scenes,
     language: language.value,
-    cfg,
+    cfg: fastCfg,
     canCallLlm: canCallLlm && mode === 'llm',
     preservePptxTitles: true,
   });
@@ -1652,11 +2180,13 @@ export async function generateVideoPlanWithLlm(input: GeneratePlanParams): Promi
 }> {
   const resolvedDomain = await resolveTrainingDomain(input);
   const params: ResolvedGeneratePlanParams = { ...input, domain: resolvedDomain.domain };
-  const cfg = resolveLlmConfig(params.llmConfig);
+  const planningCfg = resolveLlmConfig(params.llmConfig, 'planning');
+  const fastCfg = resolveLlmConfig(params.llmConfig, 'fast');
+  const cfg = planningCfg;
   const provider = params.defaultTtsProvider || 'openformosa';
   const language = getContentLanguage(params.language || DEFAULT_CONTENT_LANGUAGE);
   const targetDuration = Math.max(15, Math.min(1800, Math.round(params.durationSeconds || 60)));
-  const recommendedScenes = Math.max(3, Math.min(48, Math.round(targetDuration / 10)));
+  const recommendedScenes = Math.max(3, Math.min(120, Math.round(targetDuration / 10)));
 
   const canCallLlm = Boolean(cfg.apiKey || isLocalLlmEndpoint(cfg.baseUrl));
 
@@ -1666,7 +2196,7 @@ export async function generateVideoPlanWithLlm(input: GeneratePlanParams): Promi
 
   // Dedicated 1:1 PowerPoint slide mode
   if (params.pptxSlides && params.pptxSlides.length > 0) {
-    const pptxPlan = await generatePptxPlan(params, params.pptxSlides, cfg, canCallLlm);
+    const pptxPlan = await generatePptxPlan(params, params.pptxSlides, planningCfg, fastCfg, canCallLlm);
     const resolvedTheme = resolveVideoThemeSelection({
       requested: input.videoTheme,
       topic: params.topic,
@@ -1692,41 +2222,59 @@ ${params.colorPalette?.length ? `CUSTOM COLOR PALETTE RULE:
 - Never introduce an unrelated hex color outside this palette.
 ` : ''}${params.odmMode ? `ODM BEGINNER-MODE RULE:
 - Explain to entry-level engineers who have very little background on the topic.
-- Use relatable metaphors and concrete everyday examples before technical details.
-- Define jargon and acronyms immediately in plain language.
-- Build cause-and-effect in small steps, use short spoken sentences, and include a simple real-world example in each scene when relevant.
+- Define jargon and acronyms immediately in plain language FIRST, then reinforce every concept with a relatable everyday metaphor and concrete example.
+- Build cause-and-effect in small steps using short, clear spoken sentences.
 - Do not weaken technical accuracy; make unfamiliar concepts understandable through analogy and familiar observations.
 ` : ''}CRITICAL RULES:
 1. Total sum of all scenes' durationSeconds MUST equal ${targetDuration} seconds. Aim for ~${recommendedScenes} scenes (each 5–10 seconds, never exceeding 10 seconds per scene so the tempo stays crisp).
-2. LANGUAGE AND SPEECH PACING (VERY IMPORTANT):
+2. EVERY-SCENE TECHNICAL-FIRST + DAY-TO-DAY METAPHOR RULE (MANDATORY FOR ALL TEACHING SCENES):
+  - For EVERY teaching scene (every scene except "title-hero", "chapter-divider", and "summary-takeaways"), the spoken "script" MUST follow this exact two-step order:
+    (a) FIRST, clearly explain the technical term, mechanism, or engineering principle introduced in that scene.
+    (b) SECOND, immediately explain that exact concept using a familiar, common day-to-day metaphor (e.g., 「這就像…」「好比…」「想像…」 in Chinese, or "Think of it like..." / "Just like..." in English).
+  - Pair every scene with a representative Remotion graphic matching the context: use "template": "element-composed" with "diagramData.metaphorScene" when the physical metaphor itself is the clearest visual, OR use the most representative technical diagram template (e.g., "protocol-timeline", "packet-frame", "signal-waveform", "state-machine", "code-log", "kpi-metrics", "fault-tree", "comparison-matrix", "packet-simulator", "ofdm-spectrum", "beamforming-array", "qam-constellation", "mlo-multilink", "rf-link-budget") with topic-specific "diagramData".
+3. LANGUAGE AND SPEECH PACING (VERY IMPORTANT):
   - Write ALL video content in ${language.promptName}: titles, subtitles, narration, key points, visual descriptions, and diagram labels. Translate reference notes when necessary. Preserve technical acronyms, model numbers, units, and product names.
   - Spoken ${language.promptName} runs at approximately ${language.charsPerSecond} characters per second. Keep each script near ${Math.round(language.charsPerSecond * 0.9)} characters per second of scene duration so the narration finishes cleanly.
   - ${getRegionalTerminologyPromptGuidance(language.value)}
-3. LESSON BRIEF:
-   - Audience: ${params.brief?.audience || 'Professionals'}. Match vocabulary depth and assumptions to this audience.
-   - Learning objective: ${params.brief?.objective || 'Explain the topic clearly enough for a practical professional recap.'}
-   - Tone: ${params.brief?.tone || 'calm-instructional'}. Keep the narration and pacing consistent with this tone.
-   - Structure the sequence as objective, explanation, concrete example or application, then recap.
+4. LESSON BRIEF & MANDATORY 4-PART TEACHING ARC (EVERY VIDEO):
+     (a) Scene 1 = COVER PAGE ("template": "title-hero", 5–6s): concise course title, subtitle, and chapter roadmap.
+     (b) Scene 2 = HOOK & 3-THING LEARNING PREVIEW (MANDATORY, NON-NEGOTIABLE): the spoken "script" MUST begin by explicitly telling the viewer the exact 3 things they will learn in this video, as a short, natural spoken list derived from the actual chapter topics (e.g. 「這部影片你將學到三件事：第一…、第二…、第三…」 in Chinese, or "In this video, you'll learn three things: first... second... and third..." in English) — THEN immediately continue with an everyday engineering hook/failure observation ("Why is it always X? What happens if we omit it?"). Never skip or shorten the 3-item preview to fewer or more than 3 items.
+     (c) 3 to 4 CHAPTERS: BEFORE every chapter, insert a dedicated CHAPTER TRANSITION PAGE ("template": "chapter-divider", 3–4s) with "chapterTitle" and diagramData: { chapterNumber, totalChapters, chapterTitle }. Tag all teaching scenes in that chapter with the same "chapterTitle".
+         Within the chapters, follow the high-clarity teaching arc: Mechanism -> One-Image Physical Metaphor ("element-composed" + metaphorScene) -> Extremes & Sweet Spot Trade-Off ("tradeoff-spectrum" with real numbers!) -> Real-World Exceptions & Common Mistakes -> One-Sentence Golden Rule ("golden-quote").
+     (d) Final Scene = CONCLUSION PAGE ("template": "summary-takeaways", 6–8s): exactly 3 concise keyPoints + diagramData.nextStepText.
+   - 1:1 SCRIPT-TO-GRAPHIC NUMBER PRECISION: Every specific number, unit, or threshold spoken in the script (e.g., 10kΩ, 33mA, 10µs, 320MHz, 4-Way, -65dBm) MUST appear prominently in that scene's diagramData so the graphic proves the narration directly.
    - Declared source URLs: ${params.brief?.sourceUrls.length ? params.brief.sourceUrls.join(', ') : 'none provided'}. Treat them as user-declared references only; do not claim that their contents were fetched or verified.
-4. SCRIPT vs GRAPHIC SEPARATION (VERY IMPORTANT):
-   - "keyPoints" and "diagramData" labels MUST be short, scannable visual anchors (keywords, component names, metrics, 2–8 words max).
-   - Keep one central idea per scene. Show 2–4 keyPoints, at most 1–4 Remotion primitives, and at most 6 primary diagram items. Put supporting detail, caveats, and explanation in the spoken script, not on screen.
-   - Never fill every available area. Preserve clear negative space and prioritize adequate, readable information over exhaustive lists. If content needs more than one focused visual, split it across scenes.
-  - "script" (spoken narration) MUST NOT simply read out the text on the graphic! Instead, explain the WHY, HOW, physical intuition, cause-and-effect, or real-world engineering story that complements the visual.
+4. SCRIPT vs GRAPHIC SEPARATION & MINIMAL VISUAL BUDGET (VERY IMPORTANT — BIGGER FONT, MORE GRAPHICS, LESS CLUTTER):
+   - Scene "title" MUST be ultra-concise (<= 10 Chinese characters or <= 5 English words) so it renders huge (56–66px) on a single line.
+   - "keyPoints" and "diagramData" labels MUST be ultra-short scannable anchors (2–6 words max; never full sentences).
+   - Keep strictly ONE focal idea per scene: max 2–3 keyPoints, max 1–3 Remotion primitives, and max 3–4 primary diagram items (never cram 5–6 boxes onto one screen). If a topic has > 3 items or > 4 steps, split it into Part 1 / Part 2 scenes.
+   - Let the spoken "script" (2–3 crisp spoken sentences: technical definition FIRST, then everyday metaphor SECOND) carry all detailed explanation, while the screen stays clean, graphic-dominant, and easy to read on any display.
+   - "script" (spoken narration) MUST NOT simply read out the text on the graphic! Instead, explain the WHY, HOW, physical intuition, cause-and-effect, or real-world engineering story that complements the visual.
 3. EFFECT-TO-SCRIPT ALIGNMENT & REMOTION ELEMENT COMPOSITION:
    - Every scene MUST choose the best "template" from: ["title-hero", "element-composed", "architecture-flow", "signal-waveform", "protocol-timeline", "comparison-matrix", "debug-checklist", "packet-frame", "state-machine", "code-log", "kpi-metrics", "fault-tree", "packet-simulator", "ofdm-spectrum", "beamforming-array", "qam-constellation", "mlo-multilink", "rf-link-budget", "summary-takeaways"].
    - DO NOT force every scene into a predefined technical diagram template! Prefer "element-composed" whenever a scene is better expressed by combining runtime-verified Remotion elements (for example: "device-mockup-zoom" for product/UI/dashboard walkthroughs, "multi-device-lineup" for cross-device comparison, "code-reveal" for focused code/config snippets, "caption-bumper" for punchy chapter transitions, or "aurora-bg" + "typewriter"/"text-animator"/"arrow-annotate"/"connector-lines"/"shape-layer"/"state-card"/"animated-counter"/"pop-badge").
    - Use structured diagram templates when the scene truly needs that diagram: "packet-frame" for protocol headers/fields, "state-machine" for FSM/connection states, "code-log" for CLI/driver logs/registers, "kpi-metrics" for quantitative specs/benchmarks, "fault-tree" for root-cause decision branches, and for wireless/RF topics prefer "packet-simulator", "ofdm-spectrum", "beamforming-array", "qam-constellation", "mlo-multilink", and "rf-link-budget".
+   - STRICT SEMANTIC GUARD FOR PHYSICAL/RF TEMPLATES: NEVER use "signal-waveform" unless the scene is specifically about physical electrical signals, clocks, oscilloscope traces, noise/voltage droop, jitter, or analog/RF carriers (NEVER use "signal-waveform" for cryptography/Nonce/keys, protocol logic, software workflows, or best-practice lists). Likewise, NEVER use "packet-simulator", "ofdm-spectrum", "beamforming-array", "qam-constellation", "mlo-multilink", or "rf-link-budget" unless the scene explicitly teaches that RF/wireless physical or multi-channel mechanism.
    - HARD VARIETY RULE: No template may repeat in three consecutive scenes. No effect may repeat in three consecutive scenes. For 20–30 minute videos, deliberately rotate among at least 8 different templates (mixing "element-composed" with structured templates where appropriate) and at least 5 different effects across the whole course. Avoid using architecture-flow or signal-pulse for more than 25% of scenes unless the topic genuinely requires that exact graphic.
-   - Every scene MUST choose a matching "effect" from: ["signal-pulse", "glitch-alert", "cascade-reveal", "zoom-focus", "sweep-scan"] that directly animates what the 台詞 (script) is describing (e.g., if script talks about noise/droop/failure, use "glitch-alert" + "signal-waveform" with faultChannelIndex; if script talks about signal flow, use "signal-pulse" + "architecture-flow"; if script talks about step-by-step timing, use "cascade-reveal" + "protocol-timeline" or "state-machine"; if script talks about comparing options or metrics, use "zoom-focus" + "comparison-matrix" or "kpi-metrics"; if script talks about probing/logs/fields, use "sweep-scan" + "code-log" or "packet-frame").
+   - Every scene MUST choose a matching "effect" from: ["signal-pulse", "glitch-alert", "cascade-reveal", "zoom-focus", "sweep-scan"] that directly animates what the 台詞 (script) is describing (e.g., if script talks about electrical noise/voltage droop/clock jitter, use "glitch-alert" + "signal-waveform" with faultChannelIndex; if script talks about protocol/auth/handshake failure, use "glitch-alert" + "fault-tree", "state-machine", or "protocol-timeline"; if script talks about signal flow, use "signal-pulse" + "architecture-flow"; if script talks about step-by-step timing, use "cascade-reveal" + "protocol-timeline" or "state-machine"; if script talks about comparing options or metrics, use "zoom-focus" + "comparison-matrix" or "kpi-metrics"; if script talks about probing/logs/fields, use "sweep-scan" + "code-log" or "packet-frame").
    - Primitive precedence: First use an explicit element/component suggestion from the Reference Notes outline for that scene. Choose 1–3 reusable scene elements (especially for "element-composed" scenes, where these elements ARE the primary visual stage), using ONLY IDs from this runtime-verified registry (do not invent names):
 ${getAiElementPrompt()}
    - Select GL components only when their WebGL visual materially clarifies the topic; otherwise prefer a non-GL chart, diagram, caption, or callout.
 ${autoSelectTheme ? `   - VIDEO THEME SELECTION: Choose the single best global "videoTheme" for the whole video from:
 ${themeMenuPrompt}
      Also provide a concise "videoThemeReason" in ${language.promptName} explaining why this base theme fits the topic and selected Remotion elements.` : `   - VIDEO THEME: The user selected "${input.videoTheme}". Keep scene visuals harmonious with this theme.`}
+   - VISUAL METAPHOR & OBJECT CHOREOGRAPHY (VERY IMPORTANT when narration uses a real-world analogy):
+     * Whenever the script uses a concrete everyday metaphor (e.g. 「想像你家門鎖…金鑰…解鎖」、「主鑰與 Nonce 衍生出臨時子鑰」、「就像高速公路多線道」、「像寄封蠟信封握手」、「像紅綠燈閘門」、「像水管瓶頸」、「像濾網盾牌」), ALWAYS set "template": "element-composed" and provide "diagramData.metaphorScene" so Remotion draws and animates the REAL physical metaphor instead of generic boxes!
+     * SEMANTIC ALIGNMENT FIRST: The chosen preset MUST literally match the metaphor in that scene's script (NEVER force an unrelated preset like "highway-lanes" on a door/lock/key scene just to avoid repeating a preset). ALWAYS fill scene-specific subjectLabel, actorLabel, outcomeLabel, and beatCaptions (never leave them empty). Prefer "mode": "preset" with one of these 7 rich animated presets:
+${Object.entries(METAPHOR_PRESET_DESCRIPTIONS).map(([k, desc]) => `       - "${k}": ${desc}`).join('\n')}
+       Preset shape: { mode: "preset", preset, subjectLabel, actorLabel, outcomeLabel, failureLabel?, outcome: "unlock"|"reject"|"flow"|"compare", beatCaptions: [beat0, beat1, beat2] }
+     * If the metaphor is NOT covered by the 7 presets, use "mode": "custom" with "svgMotionSpec":
+       - Safe stage is 1200x640 (keep every object x in 120..1080, y in 120..520, max 6 objects, max 8 steps).
+       - Allowed shapes: ${SVG_MOTION_SHAPES.join(', ')}.
+       - Allowed actions across beat 0 (setup), 1 (interaction), 2 (outcome): ${SVG_MOTION_ACTIONS.join(', ')}.
+       - Use named anchors like "lock.keyhole" or custom anchors on objects with "move-to-anchor" so moving parts align accurately.
    - Provide topic-specific "diagramData" matching the template:
-     * element-composed: { visualCaption, codeTitle?, codeLanguage?, codeLines?, kpiMetrics?, comparisonRows? } (include fields needed by the chosen Remotion elements, e.g. codeLines for code-reveal, kpiMetrics for animated-counter)
+     * element-composed: { visualCaption, metaphorScene?, codeTitle?, codeLanguage?, codeLines?, kpiMetrics?, comparisonRows? } (include metaphorScene for analogies, or fields needed by chosen Remotion elements)
      * architecture-flow: { nodes: [{id, label, sublabel, color}], highlightNodeIndex, visualCaption }
      * signal-waveform: { waveformChannels: [{label, color, type: "clock"|"data"|"rf-sine"|"ofdma"}], faultChannelIndex, visualCaption }
      * protocol-timeline: { protocolSteps: [{actor, target, message, timing}], activeStepIndex, visualCaption }
@@ -1736,29 +2284,32 @@ ${themeMenuPrompt}
      * code-log: { codeLanguage, codeTitle, codeLines: [{lineNo, text, level: "normal"|"highlight"|"warn"|"error"|"success", annotation}], visualCaption }
      * kpi-metrics: { kpiMetrics: [{label, value, delta, target, status: "good"|"warn"|"bad"|"neutral"}], visualCaption }
      * fault-tree: { faultRoot, faultBranches: [{symptom, check, passAction, failRootCause, severity: "high"|"medium"|"low"}], visualCaption }
-     * packet-simulator: { simDeviceA: {name, role, ipOrMac}, simDeviceB: {name, role, ipOrMac}, simChannels: [{id, label, band, bandwidth, color, interference}], simPackets: [{seq, channelId, direction: "A->B"|"B->A", label, sizeBytes, status: "ok"|"retry"|"drop"|"ack"}], visualCaption }
+     * pradeoff-spectrum: { tradeoffSpectrum: { lowLabel, lowValue, lowIssue, optimalLabel, optimalValue, optimalBenefit, highLabel, highValue, highIssue }, visualCaption }
+     * golden-quote: { goldenQuote: { eyebrow?, quote, subtext? } }
+     * title-hero / chapter-divider / debug-checklist / summary-takeaways: { visualCaption, chapterNumber?, totalChapters?, chapterTitle?, nextStepText?: {name, role, ipOrMac}, simChannels: [{id, label, band, bandwidth, color, interference}], simPackets: [{seq, channelId, direction: "A->B"|"B->A", label, sizeBytes, status: "ok"|"retry"|"drop"|"ack"}], visualCaption }
      * ofdm-spectrum: { ofdmBandwidthMhz, ofdmRuBlocks: [{label, tones, widthRatio, color, punctured}], visualCaption }
      * beamforming-array: { beamformingElements, beamformingTargetAngleDeg, beamformingTargetLabel, visualCaption }
      * qam-constellation: { qamOrder: 16|64|256|1024, qamSnrDb, qamEvmDb, visualCaption }
      * mlo-multilink: { mloLinks: [{band, channel, bandwidth, color, throughputMbps, mode: "STR"|"EMLSR"|"NSTR"}], visualCaption }
      * rf-link-budget: { rfSensitivityDbm, rfLinkStages: [{label, deltaDb, note, type: "tx"|"gain"|"loss"|"rx"}], visualCaption }
      * title-hero / debug-checklist / summary-takeaways: { visualCaption }
-videoTheme": "signal-grid|blueprint|carbon-lines|aurora-flow|thermal-paper",
+
+Return JSON schema:
+{
+  "title": "string",
+  "subtitle": "string",
+  "videoTheme": "signal-grid|blueprint|carbon-lines|aurora-flow|thermal-paper",
   "videoThemeReason": "short reason in ${language.promptName}",
-  "scenes": [
+  "scenes": [tradeoff-spectrum|golden-quote|
     {
       "title": "string",
       "subtitle": "string",
+      "chapterTitle": "optional chapter name shared by all scenes in this chapter",
       "durationSeconds": number,
-      "template": "title-hero|element-composed|architecture-flow|signal-waveform|protocol-timeline|comparison-matrix|debug-checklist|packet-frame|state-machine|code-log|kpi-metrics|fault-tree|packet-simulator|ofdm-spectrum|beamforming-array|qam-constellation|mlo-multilink|rf-link-budget|summary-takeaways",
+      "template": "title-hero|chapter-divider|element-composed|architecture-flow|signal-waveform|protocol-timeline|comparison-matrix|debug-checklist|packet-frame|state-machine|code-log|kpi-metrics|fault-tree|packet-simulator|ofdm-spectrum|beamforming-array|qam-constellation|mlo-multilink|rf-link-budget|summary-takeaways",
       "effect": "signal-pulse|glitch-alert|cascade-reveal|zoom-focus|sweep-scan|packet-traffic",
       "visualDescription": "string describing what the Remotion graphic + effect shows and why it matches the script",
-      "remotionPrimitives": ["runtime-verified Remotion element IDs from the registry abov
-      "durationSeconds": number,
-      "template": "title-hero|architecture-flow|signal-waveform|protocol-timeline|comparison-matrix|debug-checklist|packet-frame|state-machine|code-log|kpi-metrics|fault-tree|packet-simulator|ofdm-spectrum|beamforming-array|qam-constellation|mlo-multilink|rf-link-budget|summary-takeaways",
-      "effect": "signal-pulse|glitch-alert|cascade-reveal|zoom-focus|sweep-scan|packet-traffic",
-      "visualDescription": "string describing what the Remotion graphic + effect shows and why it matches the script",
-      "remotionPrimitives": ["free-form Remotion component or element names; use every element needed by this scene"],
+      "remotionPrimitives": ["runtime-verified Remotion element IDs from the registry above"],
       "keyPoints": ["short visual anchor 1", "short visual anchor 2", "short visual anchor 3"],
       "script": "Natural spoken Traditional Chinese narration that explains the concept without reading the graphic verbatim",
       "diagramData": { ... }
@@ -1774,20 +2325,28 @@ ${params.rawText ? `Reference Notes:\n${params.rawText}` : ''}`;
 
       const rawResult = (await callChatCompletionJson(cfg, systemPrompt, userPrompt)) as LlmPlanPayload;
       if (rawResult && Array.isArray(rawResult.scenes) && rawResult.scenes.length > 0) {
+        rawResult.scenes = splitOverlongScenesForLongForm(rawResult.scenes, targetDuration);
+        rawResult.scenes = ensureCourseStructure(rawResult.scenes, {
+          topic: rawResult.title || params.topic,
+          subtitle: rawResult.subtitle,
+          targetSeconds: targetDuration,
+          audience: params.brief?.audience,
+          language: language.value,
+        });
         const balanced = normalizeDurationsToTarget(rawResult.scenes, targetDuration);
         rawResult.scenes.forEach((s, i) => {
           s.durationSeconds = balanced[i];
         });
-        const initialScenes = toSceneSpecs(rawResult, params.domain, provider, params.topic, params.colorPalette, params.rawText);
+        const initialScenes = toSceneSpecs(rawResult, params.domain, provider, params.topic, params.colorPalette, params.rawText, language.value);
         const checked = await runRegionalTerminologyCheckStage({
           title: rawResult.title || params.topic,
           subtitle: rawResult.subtitle || DOMAIN_META[params.domain].description,
           scenes: initialScenes,
           language: language.value,
-          cfg,
+          cfg: fastCfg,
           canCallLlm: true,
         });
-        const baseNote = `已由 LLM (${cfg.model}) 自動生成台詞與對應 Remotion 動態圖表`;
+        const baseNote = `已由 LLM (規劃: ${planningCfg.model} / 校對: ${fastCfg.model}) 自動生成台詞與對應 Remotion 動態圖表`;
         const resolvedTheme = resolveVideoThemeSelection({
           requested: input.videoTheme,
           topic: params.topic,
@@ -1816,7 +2375,18 @@ ${params.rawText ? `Reference Notes:\n${params.rawText}` : ''}`;
   }
 
   const fallback = generateFallbackPlan({ ...params, durationSeconds: targetDuration });
-  const fallbackScenes = toSceneSpecs(fallback, params.domain, provider, params.topic, params.colorPalette, params.rawText);
+  fallback.scenes = ensureCourseStructure(fallback.scenes, {
+    topic: fallback.title || params.topic,
+    subtitle: fallback.subtitle,
+    targetSeconds: targetDuration,
+    audience: params.brief?.audience,
+    language: language.value,
+  });
+  const fallbackBalanced = normalizeDurationsToTarget(fallback.scenes, targetDuration);
+  fallback.scenes.forEach((s, i) => {
+    s.durationSeconds = fallbackBalanced[i];
+  });
+  const fallbackScenes = toSceneSpecs(fallback, params.domain, provider, params.topic, params.colorPalette, params.rawText, language.value);
   const checkedFallback = await runRegionalTerminologyCheckStage({
     title: fallback.title,
     subtitle: fallback.subtitle,
@@ -1848,6 +2418,7 @@ export async function regenerateSceneWithLlm(params: RegenerateSceneParams): Pro
   note: string;
 }> {
   const { topic, scene, action } = params;
+  const customPrompt = (params.customPrompt || '').trim();
   const cfg = resolveLlmConfig(params.llmConfig);
   const language = getContentLanguage(params.language || DEFAULT_CONTENT_LANGUAGE);
   const canCallLlm = Boolean(cfg.apiKey || isLocalLlmEndpoint(cfg.baseUrl));
@@ -1872,7 +2443,11 @@ ${params.odmMode ? `ODM BEGINNER-MODE:
         const userPrompt = `Slide Title: ${scene.pptxSlide.title}
 Slide Content: ${scene.pptxSlide.bodyText}
 Speaker Notes: ${scene.pptxSlide.notes || 'None'}
-Current Script: ${scene.script}
+Current Script: ${scene.script}${
+          action === 'custom-tweak' && customPrompt
+            ? `\nUser Tweak Instruction: ${customPrompt}`
+            : ''
+        }
 Return JSON: { "script": "..." }`;
         const res = (await callChatCompletionJson(cfg, systemPrompt, userPrompt)) as { script?: string };
         if (res?.script) {
@@ -1912,8 +2487,9 @@ ${params.odmMode ? `ODM BEGINNER-MODE:
 ` : ''}CRITICAL:
 - Write any regenerated narration and visual text in ${language.promptName}. Preserve technical acronyms and identifiers.
 - ${getRegionalTerminologyPromptGuidance(language.value)}
+- MANDATORY TEACHING ORDER: In the spoken "script", FIRST explain the technical term/mechanism clearly, THEN immediately explain it with a common day-to-day metaphor (e.g. 「這就像…」「好比…」 or "Think of it like...").
 - The spoken "script" (台詞) MUST NOT just read the "keyPoints" or diagram labels. Script explains WHY/HOW; graphics show concise visual anchors.
-- The "template", "effect", and "diagramData" MUST visually match what the "script" is describing.
+- The "template", "effect", and "diagramData" (including "diagramData.metaphorScene" when a physical metaphor is the clearest visual) MUST visually represent the context of the script.
 - Keep one central idea per scene: 2–4 keyPoints, 1–3 Remotion primitives, and no more than 6 primary diagram items. Move detail into narration instead of crowding the screen.
 Valid templates: ["title-hero","element-composed","architecture-flow","signal-waveform","protocol-timeline","comparison-matrix","debug-checklist","packet-frame","state-machine","code-log","kpi-metrics","fault-tree","packet-simulator","ofdm-spectrum","beamforming-array","qam-constellation","mlo-multilink","rf-link-budget","summary-takeaways"]
 Valid effects: ["signal-pulse","glitch-alert","cascade-reveal","zoom-focus","sweep-scan","packet-traffic"]
@@ -1936,12 +2512,19 @@ Video Topic: ${topic}
 Scene Title: ${scene.title}
 Current Script (台詞): ${scene.script}
 Current Template: ${scene.template}
+Current Effect: ${scene.animation?.effect || 'signal-pulse'}
 Current KeyPoints: ${JSON.stringify(scene.keyPoints)}
-Current DiagramData: ${JSON.stringify(scene.diagramData || {})}
+Current DiagramData: ${JSON.stringify(scene.diagramData || {})}${
+        action === 'custom-tweak' && customPrompt
+          ? `\nUser Tweak Instruction: ${customPrompt}`
+          : ''
+      }
 
 Instructions:
 ${
-  action === 'sync-visual-to-script'
+  action === 'custom-tweak' && customPrompt
+    ? `Apply the user's exact tweak instruction above to this scene. Preserve parts of the scene that the user did not ask to change, while updating template, effect, keyPoints, script, visualDescription, remotionPrimitives, and diagramData as needed to fulfill the request cleanly. Ensure diagramData matches the chosen template and never use physical-signal/RF templates for non-signal topics.`
+    : action === 'sync-visual-to-script'
     ? 'Keep the current script mostly intact, and redesign template, effect, visualDescription, keyPoints (concise visual labels, NOT repeating script), and diagramData so the Remotion graphic and animation effect match what the script is describing.'
     : action === 'rewrite-script-no-read'
     ? 'Keep the current graphic/template/diagramData, and rewrite ONLY the script so it explains the story/causality behind the graphic instead of reading the graphic text verbatim.'
@@ -1949,10 +2532,25 @@ ${
 }`;
 
       const res = (await callChatCompletionJson(cfg, systemPrompt, userPrompt)) as Partial<LlmScenePayload>;
-      const nextTemplate = clampTemplate(res.template, scene.index, scene.index + 2);
+      const clampedNextTemplate = clampTemplate(res.template, scene.index, scene.index + 2);
       const rawScript =
         action === 'sync-visual-to-script' ? scene.script : (res.script || scene.script).trim();
-      const nextScript = applyDeterministicRegionalFixes(rawScript, language.value).text;
+      const regenContentContext = [scene.title, scene.subtitle, rawScript, ...scene.keyPoints].filter(Boolean).join(' ');
+      const nextTemplate =
+        action === 'rewrite-script-no-read'
+          ? scene.template
+          : enforceSemanticTemplateCompatibility(clampedNextTemplate, regenContentContext);
+      const enforcedRegenScript =
+        action === 'sync-visual-to-script'
+          ? rawScript
+          : ensureTechnicalThenMetaphorScript({
+              script: rawScript,
+              title: scene.title,
+              template: action === 'rewrite-script-no-read' ? scene.template : nextTemplate,
+              keyPoints: scene.keyPoints,
+              language: language.value,
+            }).script;
+      const nextScript = applyDeterministicRegionalFixes(enforcedRegenScript, language.value).text;
       const nextEffect = clampEffect(res.effect, nextTemplate, nextScript);
       const rawKeyPoints =
         action === 'rewrite-script-no-read'
@@ -1960,15 +2558,38 @@ ${
           : Array.isArray(res.keyPoints) && res.keyPoints.length > 0
           ? res.keyPoints.slice(0, 4).map((kp) => applyDeterministicRegionalFixes(String(kp), language.value).text)
           : scene.keyPoints;
-      const rawDiagram =
+      const hasValidResDiagram =
+        res.diagramData && hasMatchingDiagramData(nextTemplate, res.diagramData);
+      const baseRawDiagram =
         action === 'rewrite-script-no-read'
           ? scene.diagramData
           : limitDiagramDensity(
               applyDeterministicFixesToDiagramData(
-                res.diagramData || buildSmartFallbackDiagram(topic, scene.domain, nextTemplate, nextEffect, nextScript),
+                hasValidResDiagram
+                  ? res.diagramData!
+                  : buildSmartFallbackDiagram(topic, scene.domain, nextTemplate, nextEffect, nextScript),
                 language.value
               ).value
             );
+      const regenMetaphorRaw =
+        action === 'rewrite-script-no-read'
+          ? sanitizeMetaphorScene(scene.diagramData?.metaphorScene)
+          : sanitizeMetaphorScene(baseRawDiagram?.metaphorScene) ||
+            (METAPHOR_PROMOTABLE_TEMPLATES.has(nextTemplate)
+              ? inferMetaphorFromScript(nextScript, scene.title, rawKeyPoints)
+              : undefined);
+      const alignedRegenMetaphor = regenMetaphorRaw
+        ? alignMetaphorWithScript(regenMetaphorRaw, nextScript, scene.title, rawKeyPoints)
+        : undefined;
+      const rawDiagram = alignedRegenMetaphor
+        ? { ...(baseRawDiagram || {}), metaphorScene: alignedRegenMetaphor }
+        : baseRawDiagram;
+      const finalRegenTemplate =
+        action === 'rewrite-script-no-read'
+          ? scene.template
+          : alignedRegenMetaphor
+          ? 'element-composed'
+          : nextTemplate;
       const remotionPrimitives =
         action === 'rewrite-script-no-read'
           ? scene.remotionPrimitives
@@ -1978,12 +2599,13 @@ ${
               scene.index,
               res.remotionPrimitives,
               nextScript,
-              res.visualDescription
+              res.visualDescription,
+              finalRegenTemplate
             );
 
       return {
         scenePatch: {
-          template: action === 'rewrite-script-no-read' ? scene.template : nextTemplate,
+          template: finalRegenTemplate,
           script: nextScript,
           visualDescription: res.visualDescription || scene.visualDescription,
           remotionPrimitives,
@@ -2006,16 +2628,51 @@ ${
   }
 
   // Smart fallback for edit actions
+  if (action === 'custom-tweak' && customPrompt) {
+    const combinedContext = `${customPrompt} ${scene.title} ${scene.script}`;
+    const rawInferred = inferTemplateFromScript(customPrompt, scene.template);
+    const nextTemplate = enforceSemanticTemplateCompatibility(rawInferred, combinedContext);
+    const nextEffect = inferEffectFromScriptAndTemplate(customPrompt, nextTemplate);
+    const shouldTrimPoints = /精簡|縮短|2\s*項|兩項|簡潔|shorter|concise|fewer/i.test(customPrompt);
+    const nextKeyPoints = shouldTrimPoints ? scene.keyPoints.slice(0, 2) : scene.keyPoints;
+    const templateChanged = nextTemplate !== scene.template;
+    const nextDiagram =
+      templateChanged || !hasMatchingDiagramData(nextTemplate, scene.diagramData)
+        ? buildSmartFallbackDiagram(scene.title || topic, scene.domain, nextTemplate, nextEffect, scene.script)
+        : scene.diagramData;
+    return {
+      scenePatch: {
+        template: nextTemplate,
+        keyPoints: nextKeyPoints,
+        visualDescription: `已依微調指令「${customPrompt.slice(0, 40)}」調整為 ${nextTemplate} + ${nextEffect}`,
+        diagramData: nextDiagram,
+        animation: {
+          ...scene.animation,
+          effect: nextEffect,
+        },
+      },
+      mode: 'smart-fallback',
+      note: `已套用本地微調規則（建議設定 LLM API Key 以獲得完整自然語言編修）：${customPrompt.slice(0, 36)}`,
+    };
+  }
+
   if (action === 'sync-visual-to-script') {
-    const nextTemplate = inferTemplateFromScript(scene.script, scene.template);
+    const inferredTemplate = inferTemplateFromScript(scene.script, scene.template);
+    const inferredMetaphor = METAPHOR_PROMOTABLE_TEMPLATES.has(inferredTemplate)
+      ? inferMetaphorFromScript(scene.script, scene.title, scene.keyPoints)
+      : undefined;
+    const nextTemplate: VisualTemplate = inferredMetaphor ? 'element-composed' : inferredTemplate;
     const nextEffect = inferEffectFromScriptAndTemplate(scene.script, nextTemplate);
-    const nextDiagram = buildSmartFallbackDiagram(
+    const baseDiagram = buildSmartFallbackDiagram(
       scene.title || topic,
       scene.domain,
       nextTemplate,
       nextEffect,
       scene.script
     );
+    const nextDiagram = inferredMetaphor
+      ? { ...baseDiagram, metaphorScene: alignMetaphorWithScript(inferredMetaphor, scene.script, scene.title, scene.keyPoints) }
+      : baseDiagram;
     return {
       scenePatch: {
         template: nextTemplate,
@@ -2026,7 +2683,8 @@ ${
           scene.index,
           undefined,
           scene.script,
-          `依台詞自動匹配：${nextTemplate} + ${nextEffect} 特效`
+          `依台詞自動匹配：${nextTemplate} + ${nextEffect} 特效`,
+          nextTemplate
         ),
         diagramData: nextDiagram,
         animation: {
@@ -2072,5 +2730,207 @@ ${
     },
     mode: 'smart-fallback',
     note: '已重新生成台詞與匹配的 Remotion 視覺特效',
+  };
+}
+
+export interface ReviewProjectMetaphorsParams {
+  topic: string;
+  scenes: SceneSpec[];
+  language?: ContentLanguage;
+  llmConfig?: Partial<LlmConfig>;
+}
+
+export interface MetaphorUpgradeRecord {
+  sceneIndex: number;
+  sceneId: string;
+  title: string;
+  mode: 'preset' | 'custom';
+  preset?: MetaphorPresetId;
+  reason: string;
+}
+
+/**
+ * Reviews every non-PPTX scene in an existing project, upgrades metaphor-worthy scenes
+ * with concrete animated MetaphorStage specs, and eliminates duplicate presets across the video.
+ */
+export async function reviewProjectMetaphorsWithLlm(params: ReviewProjectMetaphorsParams): Promise<{
+  scenes: SceneSpec[];
+  upgradedScenes: MetaphorUpgradeRecord[];
+  mode: 'llm' | 'smart-fallback';
+  note: string;
+}> {
+  const cfg = resolveLlmConfig(params.llmConfig, 'planning');
+  const language = getContentLanguage(params.language || DEFAULT_CONTENT_LANGUAGE);
+  const canCallLlm = Boolean(cfg.apiKey || isLocalLlmEndpoint(cfg.baseUrl));
+  const usedPresets = new Set<MetaphorPresetId>();
+  const llmSuggestions = new Map<number, { metaphorScene: unknown; reason?: string }>();
+  let usedMode: 'llm' | 'smart-fallback' = 'smart-fallback';
+
+  if (canCallLlm && params.scenes.length > 0) {
+    try {
+      const compactScenes = params.scenes
+        .map((s, idx) => ({
+          index: idx,
+          title: s.title,
+          template: s.template,
+          hasMetaphor: Boolean(s.diagramData?.metaphorScene),
+          currentPreset: s.diagramData?.metaphorScene?.preset,
+          script: s.script,
+        }))
+        .filter(
+          (s) =>
+            s.template !== 'pptx-slide' &&
+            s.template !== 'title-hero' &&
+            s.template !== 'chapter-divider' &&
+            s.template !== 'tradeoff-spectrum' &&
+            s.template !== 'golden-quote' &&
+            s.template !== 'summary-takeaways'
+        );
+
+      const systemPrompt = `You are a Remotion visual-metaphor director reviewing an existing technical training video.
+Your job is to inspect every scene's spoken script and identify scenes that either:
+1. Contain a concrete physical analogy/metaphor (or can be made dramatically clearer with a concrete object animation instead of generic boxes), OR
+2. Currently reuse a duplicate metaphor preset from an earlier scene and should switch to a better preset or custom svgMotionSpec.
+
+RULES:
+- Do NOT convert scenes that already have specialized diagrams working well (e.g., packet-frame, code-log, ofdm-spectrum, qam-constellation, beamforming-array, comparison-matrix, debug-checklist, fault-tree) UNLESS the script explicitly uses a vivid physical metaphor.
+- SEMANTIC ALIGNMENT FIRST: The graphic preset MUST literally match the metaphor in the script (e.g., if the script mentions a door, lock, or key — such as 802.11r fast transition preparing a key before opening the new door — ALWAYS use "lock-and-key" with scene-specific subjectLabel/actorLabel/outcomeLabel; NEVER pick an unrelated preset like "highway-lanes" just to avoid duplicates).
+- ALWAYS populate subjectLabel, actorLabel, outcomeLabel, failureLabel, and beatCaptions specifically from that scene's text (never leave them empty).
+- Available 7 presets:
+${Object.entries(METAPHOR_PRESET_DESCRIPTIONS).map(([k, desc]) => `  - "${k}": ${desc}`).join('\n')}
+- For metaphors outside the 7 presets (or when a preset is already used), output mode: "custom" with svgMotionSpec:
+  - stageWidth: 1200, stageHeight: 640, objects (max 6, x in 120..1080, y in 120..520), steps (max 8 across beat 0, 1, 2).
+  - Allowed shapes: ${SVG_MOTION_SHAPES.join(', ')}.
+  - Allowed actions: ${SVG_MOTION_ACTIONS.join(', ')}.
+- Write all labels and captions in ${language.promptName}.
+
+Return strict JSON:
+{
+  "upgrades": [
+    {
+      "index": number,
+      "reason": "short reason in ${language.promptName}",
+      "metaphorScene": { ... }
+    }
+  ]
+}`;
+
+      const userPrompt = `Topic: ${params.topic}\nScenes:\n${JSON.stringify(compactScenes, null, 2)}`;
+      const res = (await callChatCompletionJson(cfg, systemPrompt, userPrompt)) as {
+        upgrades?: Array<{ index?: number; reason?: string; metaphorScene?: unknown }>;
+      };
+      if (Array.isArray(res?.upgrades)) {
+        usedMode = 'llm';
+        for (const item of res.upgrades) {
+          if (typeof item?.index === 'number' && item.metaphorScene) {
+            llmSuggestions.set(item.index, { metaphorScene: item.metaphorScene, reason: item.reason });
+          }
+        }
+      }
+    } catch (err) {
+      console.warn('LLM reviewProjectMetaphors failed, falling back to deterministic audit:', err);
+    }
+  }
+
+  const upgradedScenes: MetaphorUpgradeRecord[] = [];
+  const nextScenes = params.scenes.map((scene, idx) => {
+    if (
+      scene.template === 'pptx-slide' ||
+      scene.template === 'title-hero' ||
+      scene.template === 'chapter-divider' ||
+      scene.template === 'tradeoff-spectrum' ||
+      scene.template === 'golden-quote' ||
+      scene.template === 'summary-takeaways'
+    ) {
+      return scene;
+    }
+    const scriptCheck = ensureTechnicalThenMetaphorScript({
+      script: scene.script,
+      title: scene.title,
+      template: scene.template,
+      keyPoints: scene.keyPoints,
+      language: language.value,
+    });
+    const nextScript = scriptCheck.script;
+    const nextCaptions = scriptCheck.added
+      ? generateCaptionsFromScript(nextScript, scene.durationSeconds)
+      : scene.captions;
+
+    const existing = sanitizeMetaphorScene(scene.diagramData?.metaphorScene);
+    const llmItem = llmSuggestions.get(idx);
+    const llmSanitized = llmItem ? sanitizeMetaphorScene(llmItem.metaphorScene) : undefined;
+    const canInferVisual =
+      !existing &&
+      !llmSanitized &&
+      METAPHOR_PROMOTABLE_TEMPLATES.has(scene.template);
+    const inferred = canInferVisual
+      ? inferMetaphorFromScript(nextScript, scene.title, scene.keyPoints)
+      : undefined;
+
+    const candidate = llmSanitized || existing || inferred;
+    if (!candidate) {
+      if (scriptCheck.added) {
+        upgradedScenes.push({
+          sceneIndex: idx,
+          sceneId: scene.id,
+          title: scene.title,
+          mode: 'custom',
+          reason: '補齊「先解釋技術名詞、再用日常比喻說明」台詞結構（保留原專業圖表）',
+        });
+        return {
+          ...scene,
+          script: nextScript,
+          captions: nextCaptions,
+        };
+      }
+      return scene;
+    }
+
+    const uniqueSpec = ensureUniqueMetaphorSpec(candidate, usedPresets, nextScript, scene.title, scene.keyPoints);
+    const changed =
+      scriptCheck.added ||
+      !existing ||
+      existing.mode !== uniqueSpec.mode ||
+      existing.preset !== uniqueSpec.preset ||
+      Boolean(llmSanitized) ||
+      scene.template !== 'element-composed';
+
+    if (changed) {
+      upgradedScenes.push({
+        sceneIndex: idx,
+        sceneId: scene.id,
+        title: scene.title,
+        mode: uniqueSpec.mode,
+        preset: uniqueSpec.preset,
+        reason:
+          llmItem?.reason ||
+          (existing && existing.preset !== uniqueSpec.preset
+            ? `修正重複隱喻並升級為 ${uniqueSpec.mode === 'custom' ? '自訂 SVG 動畫' : uniqueSpec.preset}`
+            : `依台詞語意自動套用 ${uniqueSpec.mode === 'custom' ? '自訂 SVG 動畫' : uniqueSpec.preset} 視覺隱喻`),
+      });
+    }
+
+    return {
+      ...scene,
+      script: nextScript,
+      captions: nextCaptions,
+      template: 'element-composed' as VisualTemplate,
+      diagramData: {
+        ...(scene.diagramData || {}),
+        metaphorScene: uniqueSpec,
+      },
+    };
+  });
+
+  const note =
+    upgradedScenes.length > 0
+      ? `全片比喻審核完成（${usedMode === 'llm' ? `LLM ${cfg.model}` : '內建語意引擎'}）：已升級 ${upgradedScenes.length} 幕視覺隱喻並確保全片無重複 preset。`
+      : `全片比喻審核完成：現有 ${params.scenes.length} 幕已符合視覺隱喻配置，無需調整。`;
+
+  return {
+    scenes: nextScenes,
+    upgradedScenes,
+    mode: usedMode,
+    note,
   };
 }
