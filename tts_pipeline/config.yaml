@@ -1,0 +1,46 @@
+# BlueMagpie-TTS batch voiceover pipeline config.
+# Relative paths are resolved from this file's folder. Every tts/voice/qa value
+# can also be overridden on the CLI (see README.md).
+
+output_root: output
+pronunciation_map: pronunciation_map.json
+
+tts:
+  # Leave empty to auto-detect ../bluemagpie_project/checkpoints/BlueMagpie-TTS,
+  # $BLUEMAGPIE_MODEL_DIR, or download OpenFormosa/BlueMagpie-TTS from Hugging Face.
+  model_dir: ../../bluemagpie_project/checkpoints/BlueMagpie-TTS
+  device: auto              # auto | xpu | cuda | mps | cpu
+  cfg_value: 2.8            # model card recommends 2.0; 2.8 = stronger text adherence
+  inference_timesteps: 9    # model card recommends 10
+  seed: 1234                # fixed across the batch for consistent pacing/tone
+  retry_badcase: true       # model-side regeneration on abnormal audio/text length ratio
+  retry_badcase_max_times: 3
+  max_len: 2000
+  max_quality_retries: 2    # pipeline-side retries on clipping / too short / too long / silent
+  trim_silence_db: -45      # edge-trim threshold so stitched gaps are exact
+  trim_keep_ms: 40
+
+voice:
+  # centroid      -> bundled speaker by name (hung_yi_lee is this project's default voice)
+  # reference_wav -> clone timbre from a clean 5-10 s clip, no transcript (documented mode)
+  # prompt        -> reference_wav + exact reference_text (experimental continuation mode)
+  mode: centroid
+  speaker: hung_yi_lee
+  reference_wav: ../voice-samples/bluemagpie/bm-9109de08f22ebeeb.wav
+  reference_text: ""
+
+qa:
+  enabled: true
+  asr_model: MediaTek-Research/Breeze-ASR-25
+  fallback_model: large-v3   # faster-whisper model if Breeze cannot load
+  device: auto
+  cer_threshold: 0.15
+  max_retries: 2
+
+postprocess:
+  sentence_gap_ms: 350
+  paragraph_gap_ms: 900
+  target_lufs: -16
+  true_peak_db: -1.5
+  export_mp3: true
+  export_scene_wavs: true

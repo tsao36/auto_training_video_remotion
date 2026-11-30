@@ -1,0 +1,29 @@
+{
+  "_comment": "Applied BEFORE number/acronym rules; replacements are protected from later rules. Longest key wins. Keys starting with '_' are ignored.",
+  "entries": {
+    "EAPOL-Key": "E pol Key",
+    "EAPOL": "E pol",
+    "RADIUS": "Radius",
+    "km/h": "公里每小時",
+    "ANonce": "A Nonce",
+    "SNonce": "S Nonce",
+    "Wi-Fi": "Wi-Fi",
+    "802.11": "八零二點十一",
+    "802.1X": "八零二點一 X",
+    "4-Way": "四 Way",
+    "MLO": "M L O",
+    "WPA3": "W P A 三",
+    "dBm": "d B m",
+    "dB": "d B",
+    "MHz": "百萬赫茲",
+    "GHz": "G 赫茲",
+    "ms": "毫秒",
+    "µs": "微秒",
+    "銀行": "銀航",
+    "重播": "蟲播",
+    "重傳": "蟲傳",
+    "重試": "蟲試",
+    "長度": "常度",
+    "還原": "環原"
+  }
+}
