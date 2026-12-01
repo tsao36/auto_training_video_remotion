@@ -1,6 +1,6 @@
 import React from 'react';
 import { AbsoluteFill, Easing, interpolate, spring, useCurrentFrame, useVideoConfig } from 'remotion';
-import { DOMAIN_META, SceneSpec, VideoCaptionStyle, VideoThemeId } from '../../types/training';
+import { DEFAULT_VIDEO_CAPTION_STYLE, DOMAIN_META, SceneSpec, VideoCaptionStyle, VideoThemeId } from '../../types/training';
 import {
   getActiveCaption,
   getTimedTechnicalTerms,
@@ -227,11 +227,11 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
   const meta = DOMAIN_META[scene.domain];
   const theme = getVideoTheme(videoTheme);
   const accent = scene.animation.accentColor || meta.accentColor;
-  const captionFontSize = Math.min(48, Math.max(26, captionStyle?.fontSize ?? 40));
-  const captionFontWeight = captionStyle?.fontWeight ?? 700;
-  const captionBottomOffset = Math.min(20, Math.max(10, captionStyle?.bottomOffset ?? 14));
-  const captionMaxWidth = Math.min(1820, Math.max(720, captionStyle?.maxWidth ?? 1560));
-  const captionBackgroundOpacity = Math.min(1, Math.max(0.45, captionStyle?.backgroundOpacity ?? 0.9));
+  const captionFontSize = Math.min(80, Math.max(40, captionStyle?.fontSize ?? DEFAULT_VIDEO_CAPTION_STYLE.fontSize));
+  const captionFontWeight = captionStyle?.fontWeight ?? DEFAULT_VIDEO_CAPTION_STYLE.fontWeight;
+  const captionBottomOffset = Math.min(20, Math.max(10, captionStyle?.bottomOffset ?? DEFAULT_VIDEO_CAPTION_STYLE.bottomOffset));
+  const captionMaxWidth = Math.min(1820, Math.max(720, captionStyle?.maxWidth ?? DEFAULT_VIDEO_CAPTION_STYLE.maxWidth));
+  const captionBackgroundOpacity = Math.min(1, Math.max(0.45, captionStyle?.backgroundOpacity ?? DEFAULT_VIDEO_CAPTION_STYLE.backgroundOpacity));
 
   const currentSec = Math.floor(globalFrame / fps);
   const totalSec = Math.floor(totalFrames / fps);
@@ -247,7 +247,7 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
       : scene.durationSeconds;
   const sceneTotalFrames = Math.max(30, Math.round(effectiveDurationSec * fps));
   const sceneProgress = Math.min(1, localFrame / sceneTotalFrames);
-  const { cue: activeCue, cueProgress } = getActiveSentenceCue(
+  const { cue: activeCue } = getActiveSentenceCue(
     scene.sentenceCues,
     sceneProgress,
     scene.script,
@@ -276,10 +276,6 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
     extrapolateLeft: 'clamp',
     extrapolateRight: 'clamp',
   });
-
-  const visibleCueProgress = activeCaption
-    ? Math.min(1, Math.max(0, (currentMs - activeCaption.startMs) / Math.max(1, activeCaption.endMs - activeCaption.startMs)))
-    : cueProgress;
 
   const isPptxSlide = scene.template === 'pptx-slide' && Boolean(scene.pptxSlide);
 
@@ -536,24 +532,6 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
                 fps={fps}
                 accentColor={accent}
                 inactiveColor="#F1F5F9"
-              />
-            </div>
-            <div
-              style={{
-                position: 'absolute',
-                left: 0,
-                right: 0,
-                bottom: 0,
-                height: 3,
-                backgroundColor: 'rgba(148, 163, 184, 0.16)',
-              }}
-            >
-              <div
-                style={{
-                  width: `${Math.round(visibleCueProgress * 100)}%`,
-                  height: '100%',
-                  backgroundColor: accent,
-                }}
               />
             </div>
           </div>

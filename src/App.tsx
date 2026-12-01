@@ -42,6 +42,7 @@ import { TtsProgressPanel } from './components/TtsProgressPanel';
 import { RecordedVoiceSubmission, VoiceRecorderModal } from './components/VoiceRecorderModal';
 import { TechTrainingVideo } from './remotion/TechTrainingVideo';
 import {
+  DEFAULT_VIDEO_CAPTION_STYLE,
   DOMAIN_META,
   DEFAULT_CONTENT_LANGUAGE,
   EFFECT_LABELS,
@@ -2677,14 +2678,14 @@ export function App() {
                   <label className="block">
                     <span className="mb-1.5 flex items-center justify-between text-[11px] font-semibold text-slate-300">
                       字幕大小
-                      <output className="font-mono text-cyan-300">{project.captionStyle?.fontSize ?? 36}px</output>
+                      <output className="font-mono text-cyan-300">{project.captionStyle?.fontSize ?? DEFAULT_VIDEO_CAPTION_STYLE.fontSize}px</output>
                     </span>
                     <input
                       type="range"
-                      min={24}
-                      max={64}
+                      min={40}
+                      max={80}
                       step={1}
-                      value={project.captionStyle?.fontSize ?? 36}
+                      value={project.captionStyle?.fontSize ?? DEFAULT_VIDEO_CAPTION_STYLE.fontSize}
                       onChange={(e) => updateCaptionStyle({ fontSize: Number(e.target.value) })}
                       className="w-full accent-cyan-400"
                     />

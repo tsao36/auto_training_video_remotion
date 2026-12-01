@@ -278,11 +278,14 @@ describe('llmGenerator', () => {
     expect(result.videoThemeSource).toBe('llm');
     expect(result.videoThemeReason).toContain('資料極光');
     expect(result.scenes[0].template).toBe('title-hero');
-    expect(result.scenes[1].template).toBe('element-composed');
-    expect(result.scenes[1].remotionPrimitives).toContain('device-mockup-zoom');
-    expect(result.scenes[1].remotionPrimitives).toContain('aurora-bg');
-    expect(result.scenes[2].template).toBe('element-composed');
-    expect(result.scenes[2].remotionPrimitives).toContain('code-reveal');
+    expect(result.scenes[1].script).toMatch(/three things|三件事/i);
+    const dashboardScene = result.scenes.find((scene) => scene.title === 'Dashboard Walkthrough');
+    const configScene = result.scenes.find((scene) => scene.title === 'Config Snippet');
+    expect(dashboardScene?.template).toBe('element-composed');
+    expect(dashboardScene?.remotionPrimitives).toContain('device-mockup-zoom');
+    expect(dashboardScene?.remotionPrimitives).toContain('aurora-bg');
+    expect(configScene?.template).toBe('element-composed');
+    expect(configScene?.remotionPrimitives).toContain('code-reveal');
     expect(result.scenes.at(-1)?.template).toBe('summary-takeaways');
   });
 
@@ -472,16 +475,17 @@ describe('llmGenerator', () => {
       },
     });
 
-    // Scene 2: specialized diagram preserved + technical explanation first + everyday metaphor appended second
-    expect(result.scenes[1].template).toBe('ofdm-spectrum');
-    expect(result.scenes[1].script.startsWith('OFDMA 將頻寬切分為多個 RU 資源單位')).toBe(true);
-    expect(result.scenes[1].script).toMatch(/就像|好比|想像/);
+    expect(result.scenes[1].script).toMatch(/三件事/);
+    const ofdmaScene = result.scenes.find((scene) => scene.title === 'OFDMA 副載波配置');
+    expect(ofdmaScene?.template).toBe('ofdm-spectrum');
+    expect(ofdmaScene?.script.startsWith('OFDMA 將頻寬切分為多個 RU 資源單位')).toBe(true);
+    expect(ofdmaScene?.script).toMatch(/就像|好比|想像/);
 
-    // Scene 3: generic architecture-flow promoted to element-composed lock-and-key metaphor + technical-first script
-    expect(result.scenes[2].script.startsWith('EAPOL 負責在鏈路建立前完成身分與金鑰驗證')).toBe(true);
-    expect(result.scenes[2].script).toMatch(/就像|好比|想像/);
-    expect(result.scenes[2].template).toBe('element-composed');
-    expect(result.scenes[2].diagramData?.metaphorScene?.preset).toBe('lock-and-key');
+    const eapolScene = result.scenes.find((scene) => scene.title === 'EAPOL 門禁驗證');
+    expect(eapolScene?.script.startsWith('EAPOL 負責在鏈路建立前完成身分與金鑰驗證')).toBe(true);
+    expect(eapolScene?.script).toMatch(/就像|好比|想像/);
+    expect(eapolScene?.template).toBe('element-composed');
+    expect(eapolScene?.diagramData?.metaphorScene?.preset).toBe('lock-and-key');
   });
 
   it('splits overlong scenes in 20-minute courses into crisp technical + metaphor parts', () => {

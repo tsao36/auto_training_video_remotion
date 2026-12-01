@@ -20,6 +20,7 @@ import { DOMAIN_META, SavedProjectSummary } from '../types/training';
 import { formatDuration } from '../utils/planGenerator';
 import { SettingsPanel } from './SettingsPanel';
 import { RemotionPlayground } from './RemotionPlayground';
+import { RemotionCreateModal } from './RemotionCreateModal';
 
 interface ProjectDashboardProps {
   projects: SavedProjectSummary[];
@@ -68,6 +69,7 @@ export const ProjectDashboard: React.FC<ProjectDashboardProps> = ({
   const [importing, setImporting] = useState(false);
   const importFileRef = useRef<HTMLInputElement>(null);
   const [tab, setTab] = useState<'projects' | 'playground' | 'settings'>('projects');
+  const [remotionCreateOpen, setRemotionCreateOpen] = useState(false);
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -146,6 +148,14 @@ export const ProjectDashboard: React.FC<ProjectDashboardProps> = ({
           >
             {importing ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Upload className="w-3.5 h-3.5 text-cyan-400" />}
             匯入專案 ZIP
+          </button>
+          <button
+            type="button"
+            onClick={() => setRemotionCreateOpen(true)}
+            className="px-3.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-100 text-xs font-bold flex items-center gap-1.5 transition"
+          >
+            <Sparkles className="w-3.5 h-3.5 text-cyan-400" />
+            Remotion Create Agent
           </button>
           <button
             type="button"
@@ -356,6 +366,7 @@ export const ProjectDashboard: React.FC<ProjectDashboardProps> = ({
           )}
         </div>
       </main>
+      <RemotionCreateModal isOpen={remotionCreateOpen} onClose={() => setRemotionCreateOpen(false)} />
     </div>
   );
 };

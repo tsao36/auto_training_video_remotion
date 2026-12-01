@@ -493,6 +493,7 @@ export interface SceneSpec {
   id: string;
   index: number;
   title: string;
+  sceneRole?: 'cover-introduction' | 'learning-preview';
   subtitle: string;
   chapterTitle?: string;
   domain: TechDomain;
@@ -575,6 +576,14 @@ export interface VideoCaptionStyle {
   maxWidth: number;
   backgroundOpacity: number;
 }
+
+export const DEFAULT_VIDEO_CAPTION_STYLE: VideoCaptionStyle = {
+  fontSize: 60,
+  fontWeight: 700,
+  bottomOffset: 20,
+  maxWidth: 1560,
+  backgroundOpacity: 0.9,
+};
 
 export type VideoThemeId =
   | 'signal-grid'

@@ -29,6 +29,12 @@ import { researchSource } from './sourceResearch';
 import { importProjectPackage } from './projectImport';
 import { resolveRemotionBrowserExecutable } from './remotionBrowser';
 import { applyRenderProgress } from './renderState';
+import {
+  cancelRemotionCreateJob,
+  createRemotionCreateJob,
+  getRemotionCreateJob,
+  readRemotionCreatePrompt,
+} from './remotionCreateJobs';
 import { ensurePoppingTechnicalTermsPrimitive, generateCaptionsFromScript } from '../src/utils/captions';
 import { evaluateProjectQuality } from '../src/utils/qualityLinter';
 import { splitScriptIntoSentences } from '../src/utils/sentenceEffects';
@@ -62,6 +68,7 @@ const IMPORTED_MEDIA_DIR = path.join(ROOT_DIR, 'public', 'imported');
 const OUTPUT_DIR = path.join(ROOT_DIR, 'output');
 const PREVIEW_STILLS_DIR = path.join(OUTPUT_DIR, 'previews');
 const PROJECTS_DIR = path.join(ROOT_DIR, 'projects');
+const REMOTION_CREATE_JOBS_DIR = path.join(ROOT_DIR, 'output', 'remotion-create-jobs');
 // Not served statically: voice samples are private reference recordings.
 const VOICE_SAMPLES_DIR = path.join(ROOT_DIR, 'voice-samples');
 const VOICE_SAMPLE_FILE_RE = /^[a-f0-9]{16}\.(wav|mp3|m4a|ogg|webm)$/;
@@ -75,6 +82,7 @@ fs.mkdirSync(IMPORTED_MEDIA_DIR, { recursive: true });
 fs.mkdirSync(OUTPUT_DIR, { recursive: true });
 fs.mkdirSync(PREVIEW_STILLS_DIR, { recursive: true });
 fs.mkdirSync(PROJECTS_DIR, { recursive: true });
+fs.mkdirSync(REMOTION_CREATE_JOBS_DIR, { recursive: true });
 
 const app = express();
 app.use(cors());
@@ -421,6 +429,45 @@ app.post('/api/projects', (req, res) => {
   } catch (err) {
     res.status(500).json({ error: err instanceof Error ? err.message : '儲存專案失敗' });
   }
+});
+
+app.post('/api/remotion-create/jobs', (req, res) => {
+  try {
+    const job = createRemotionCreateJob(req.body, REMOTION_CREATE_JOBS_DIR);
+    res.status(202).json({
+      job,
+      prompt: readRemotionCreatePrompt(job.id, REMOTION_CREATE_JOBS_DIR),
+    });
+  } catch (err) {
+    res.status(400).json({ error: err instanceof Error ? err.message : '建立 Remotion Create 任務失敗' });
+  }
+});
+
+app.get('/api/remotion-create/jobs/:id', (req, res) => {
+  const job = getRemotionCreateJob(req.params.id, REMOTION_CREATE_JOBS_DIR);
+  if (!job) {
+    res.status(404).json({ error: '找不到 Remotion Create 任務' });
+    return;
+  }
+  res.json({ job });
+});
+
+app.get('/api/remotion-create/jobs/:id/prompt', (req, res) => {
+  const prompt = readRemotionCreatePrompt(req.params.id, REMOTION_CREATE_JOBS_DIR);
+  if (!prompt) {
+    res.status(404).json({ error: '找不到 Remotion Create 提示' });
+    return;
+  }
+  res.type('text/markdown').send(prompt);
+});
+
+app.post('/api/remotion-create/jobs/:id/cancel', (req, res) => {
+  const job = cancelRemotionCreateJob(req.params.id, REMOTION_CREATE_JOBS_DIR);
+  if (!job) {
+    res.status(404).json({ error: '找不到 Remotion Create 任務' });
+    return;
+  }
+  res.json({ job });
 });
 
 app.delete('/api/projects/:id', (req, res) => {

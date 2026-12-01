@@ -1,5 +1,6 @@
 import { ensurePoppingTechnicalTermsPrimitive } from './captions';
 import {
+  DEFAULT_VIDEO_CAPTION_STYLE,
   DOMAIN_META,
   SceneDiagramData,
   SceneSpec,
@@ -358,6 +359,7 @@ export function buildPlanFromSource(params: {
     sourceType: params.sourceType,
     sourceFileName: params.sourceFileName,
     rawSourceText: params.rawText,
+    captionStyle: { ...DEFAULT_VIDEO_CAPTION_STYLE },
     ttsConfig: {
       defaultProvider: params.defaultTtsProvider === 'browser-fallback' ? 'openformosa' : params.defaultTtsProvider,
       openformosa: {
@@ -803,6 +805,7 @@ export function createEmptyProject(domain: TechDomain): TrainingProject {
     sourceType: 'topic-llm',
     rawSourceText: '',
     videoTheme: 'signal-grid',
+    captionStyle: { ...DEFAULT_VIDEO_CAPTION_STYLE },
     ttsConfig: {
       defaultProvider: 'openformosa',
       openformosa: {

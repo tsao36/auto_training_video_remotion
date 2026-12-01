@@ -17,6 +17,7 @@
     "test:watch": "vitest"
   },
   "dependencies": {
+    "@github/copilot": "^1.0.117",
     "@paper-design/shaders-react": "^0.0.82",
     "@react-three/drei": "^9.122.0",
     "@react-three/fiber": "^8.18.0",

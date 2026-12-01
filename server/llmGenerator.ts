@@ -49,6 +49,12 @@ import {
   findRegionalTermMatches,
   getRegionalTerminologyPromptGuidance,
 } from '../src/utils/regionalTerms';
+import {
+  ensureCoverIntroduction,
+  ensureThreeThingLearningPreview,
+  isLearningPreviewScene,
+  type LearningPreviewSource,
+} from '../src/utils/learningPreview';
 
 export interface GeneratePlanParams {
   topic: string;
@@ -76,6 +82,20 @@ export interface RegenerateSceneParams {
   language?: ContentLanguage;
   odmMode?: boolean;
   llmConfig?: Partial<LlmConfig>;
+  /**
+   * The rest of the project's scenes (everything except `scene`), used only to rebuild the
+   * "three things you'll learn" cover preview when the regenerated scene is the title-hero
+   * cover page. Optional for backward compatibility; without it, the guarantee still runs
+   * using whatever `diagramData.chapterList` is already on the scene.
+   */
+  allScenes?: SceneSpec[];
+  /**
+   * The project's configured audience (e.g. "elementary school student (8-10 years old)"), used
+   * so single-scene regeneration gets the same child-safe ODM branching as full-plan generation
+   * (see isChildAudience()). Optional for backward compatibility; omitting it just means the
+   * regenerated scene falls back to the generic entry-level-engineer ODM wording.
+   */
+  audience?: string;
 }
 
 interface LlmScenePayload {
@@ -90,6 +110,7 @@ interface LlmScenePayload {
   keyPoints: string[];
   script: string;
   diagramData?: SceneDiagramData;
+  sceneRole?: 'cover-introduction' | 'learning-preview';
 }
 
 interface LlmPlanPayload {
@@ -786,6 +807,7 @@ export function ensureCourseStructure(
 
   structured[0] = {
     ...structured[0],
+    sceneRole: 'cover-introduction',
     template: 'title-hero',
     diagramData: {
       ...(structured[0].diagramData || {}),
@@ -796,53 +818,37 @@ export function ensureCourseStructure(
     },
   };
 
-  // 5. Guarantee the cover page explicitly previews the 3 things the viewer will learn,
-  // regardless of whether the LLM (or the smart-fallback) already included it. This is
-  // deliberately applied to the cover ("title-hero") scene rather than the first teaching
-  // scene, so it never disturbs the technical-term-first-then-metaphor ordering required
-  // for every teaching scene.
-  const cover = structured[0];
-  const alreadyPreviewed = /三件事|three things you'll learn|three things: /i.test(cover.script || '');
+  // The cover introduces the course; a dedicated Scene 2 owns the learning preview.
+  // Never repurpose a teaching scene for agenda content, because doing so discards the
+  // scene's technical explanation, primitives, and specialized diagram data.
+  structured[0] = ensureCoverIntroduction(structured[0], options.topic, options.language);
 
-  if (!alreadyPreviewed) {
-    const learningItems: string[] = [];
-    const seen = new Set<string>();
-    const pushItem = (val?: string) => {
-      const cleaned = (val || '').replace(/[「」『』]/g, '').trim();
-      if (cleaned && !seen.has(cleaned) && learningItems.length < 3) {
-        seen.add(cleaned);
-        learningItems.push(cleaned);
-      }
-    };
-
-    chapterTitles.forEach((t) => pushItem(t));
-    if (learningItems.length < 3) {
-      structured
-        .filter(
-          (s) =>
-            s.template !== 'chapter-divider' &&
-            s.template !== 'title-hero' &&
-            s.template !== 'summary-takeaways'
-        )
-        .forEach((s) => {
-          pushItem(s.chapterTitle || s.title);
-          (s.keyPoints || []).forEach((kp) => pushItem(kp));
-        });
-    }
-    while (learningItems.length < 3) {
-      pushItem(isEn ? 'how to apply it in real-world practice' : '如何應用在實務場景中');
-    }
-
-    const previewSentence = isEn
-      ? `In this video, you'll learn three things: first, ${learningItems[0]}; second, ${learningItems[1]}; and third, ${learningItems[2]}.`
-      : `這部影片你將學到三件事：第一，${learningItems[0]}；第二，${learningItems[1]}；第三，${learningItems[2]}。`;
-
-    cover.script = `${(cover.script || '').trim()} ${previewSentence}`.trim();
-
-    const langMeta = getContentLanguage(options.language || DEFAULT_CONTENT_LANGUAGE);
-    const estimatedSeconds = Math.ceil(cover.script.length / Math.max(1, langMeta.charsPerSecond) + 1);
-    cover.durationSeconds = Math.max(cover.durationSeconds || 0, estimatedSeconds);
-  }
+  const existingPreviewIndex = structured.findIndex((scene, index) => index > 0 && isLearningPreviewScene(scene));
+  const previewSeed: LlmScenePayload = existingPreviewIndex >= 0
+    ? structured.splice(existingPreviewIndex, 1)[0]
+    : {
+        sceneRole: 'learning-preview',
+        title: options.language === 'en-US' ? 'What You Will Learn' : '本課學習重點',
+        subtitle: options.language === 'en-US' ? 'Course Roadmap' : '課程地圖',
+        durationSeconds: 8,
+        template: 'element-composed',
+        effect: 'zoom-focus',
+        visualDescription: options.language === 'en-US'
+          ? 'A focused three-part learning roadmap followed by a concrete hook.'
+          : '聚焦呈現三項學習目標，最後帶入一個實務問題 hook。',
+        keyPoints: [],
+        script: '',
+      };
+  const previewSources: LearningPreviewSource[] = structured.map((scene) => ({
+    template: scene.template,
+    title: scene.title,
+    chapterTitle: scene.chapterTitle,
+    keyPoints: scene.keyPoints,
+  }));
+  structured.splice(1, 0, {
+    ...ensureThreeThingLearningPreview(previewSeed, previewSources, options.language),
+    sceneRole: 'learning-preview',
+  });
 
   return structured;
 }
@@ -1501,16 +1507,21 @@ function toSceneSpecs(
     const keyPoints = Array.isArray(raw.keyPoints) && raw.keyPoints.length > 0
       ? raw.keyPoints.slice(0, 3).map((k) => String(k).slice(0, 28))
       : ['核心架構指標', '實機量測驗證'];
-    const enforcedScript = ensureTechnicalThenMetaphorScript({
-      script: rawScript,
-      title: raw.title || `Scene ${idx + 1}`,
-      template: clampedTemplate,
-      keyPoints,
-      language,
-    });
+    const enforcedScript = raw.sceneRole === 'learning-preview'
+      ? { script: rawScript, added: false }
+      : ensureTechnicalThenMetaphorScript({
+          script: rawScript,
+          title: raw.title || `Scene ${idx + 1}`,
+          template: clampedTemplate,
+          keyPoints,
+          language,
+        });
+    // Never truncate authored teaching content after validation. Long-form inputs are split
+    // before this point, and duration normalization adjusts pacing without deleting meaning.
     const script = enforcedScript.script;
     const explicitMetaphor = sanitizeMetaphorScene(raw.diagramData?.metaphorScene);
     const shouldInferVisualMetaphor =
+      raw.sceneRole !== 'learning-preview' &&
       !explicitMetaphor &&
       METAPHOR_PROMOTABLE_TEMPLATES.has(clampedTemplate);
     const inferredMetaphor = shouldInferVisualMetaphor
@@ -1571,6 +1582,7 @@ function toSceneSpecs(
     return {
       id: `scene-${now}-${idx}`,
       index: idx,
+      sceneRole: raw.sceneRole,
       title: raw.title || `Scene ${idx + 1}`,
       subtitle: raw.subtitle || `${meta.badge} • SCENE ${idx + 1}`,
       chapterTitle: raw.chapterTitle || raw.diagramData?.chapterTitle,
@@ -1944,7 +1956,11 @@ Return strict JSON:
         }[];
       };
 
-      if (reviewed && Array.isArray(reviewed.scenes) && reviewed.scenes.length > 0) {
+      if (
+        reviewed &&
+        Array.isArray(reviewed.scenes) &&
+        reviewed.scenes.length === scenes.length
+      ) {
         llmReviewed = true;
         if (!params.preservePptxTitles && typeof reviewed.title === 'string' && reviewed.title.trim()) {
           if (reviewed.title.trim() !== title) llmAdjustedCount += 1;
@@ -2412,7 +2428,93 @@ ${params.rawText ? `Reference Notes:\n${params.rawText}` : ''}`;
   };
 }
 
+/**
+ * Regenerates a single scene and reapplies its explicit role invariant: cover scenes remain
+ * introductions, while dedicated learning-preview scenes retain exactly three ordered items.
+ */
 export async function regenerateSceneWithLlm(params: RegenerateSceneParams): Promise<{
+  scenePatch: Partial<SceneSpec>;
+  mode: 'llm' | 'smart-fallback';
+  note: string;
+}> {
+  const result = await regenerateSceneCore(params);
+  const language = getContentLanguage(params.language || DEFAULT_CONTENT_LANGUAGE);
+  const coverPatch = applyCoverIntroductionToPatch(params.scene, result.scenePatch, params.topic, language.value);
+  return {
+    ...result,
+    scenePatch: applySceneTwoLearningPreviewToPatch(params.scene, coverPatch, params.allScenes, language.value),
+  };
+}
+
+function applySceneTwoLearningPreviewToPatch(
+  scene: SceneSpec,
+  patch: Partial<SceneSpec>,
+  allScenes: SceneSpec[] | undefined,
+  language: ContentLanguage
+): Partial<SceneSpec> {
+  if (!isLearningPreviewScene(scene)) return patch;
+
+  const mergedScene = {
+    script: patch.script ?? scene.script,
+    durationSeconds: patch.durationSeconds ?? scene.durationSeconds,
+    keyPoints: patch.keyPoints ?? scene.keyPoints,
+    visualDescription: patch.visualDescription ?? scene.visualDescription,
+    diagramData: patch.diagramData ?? scene.diagramData,
+  };
+  const otherScenes: LearningPreviewSource[] = (allScenes || [])
+    .filter((other) => other.id !== scene.id)
+    .map((other) => ({
+      template: other.template,
+      title: other.title,
+      chapterTitle: other.chapterTitle,
+      keyPoints: other.keyPoints,
+    }));
+  const nextScene = ensureThreeThingLearningPreview(mergedScene, otherScenes, language);
+
+  if (
+    nextScene.script === mergedScene.script &&
+    nextScene.keyPoints === mergedScene.keyPoints &&
+    nextScene.visualDescription === mergedScene.visualDescription
+  ) {
+    return patch;
+  }
+  return {
+    ...patch,
+    script: nextScene.script,
+    keyPoints: nextScene.keyPoints,
+    visualDescription: nextScene.visualDescription,
+  };
+}
+
+/**
+ * Keeps regenerated title-hero narration distinct from the Scene 2 learning preview.
+ */
+function applyCoverIntroductionToPatch(
+  scene: SceneSpec,
+  patch: Partial<SceneSpec>,
+  topic: string,
+  language: ContentLanguage
+): Partial<SceneSpec> {
+  const effectiveTemplate = patch.template ?? scene.template;
+  if (effectiveTemplate !== 'title-hero') return patch;
+
+  const mergedCover = {
+    script: patch.script ?? scene.script,
+    durationSeconds: patch.durationSeconds ?? scene.durationSeconds,
+    keyPoints: patch.keyPoints ?? scene.keyPoints,
+    visualDescription: patch.visualDescription ?? scene.visualDescription,
+    diagramData: patch.diagramData ?? scene.diagramData,
+  };
+  const nextCover = ensureCoverIntroduction(mergedCover, topic, language);
+  if (nextCover.script === mergedCover.script) return patch;
+
+  return {
+    ...patch,
+    script: nextCover.script,
+  };
+}
+
+async function regenerateSceneCore(params: RegenerateSceneParams): Promise<{
   scenePatch: Partial<SceneSpec>;
   mode: 'llm' | 'smart-fallback';
   note: string;
