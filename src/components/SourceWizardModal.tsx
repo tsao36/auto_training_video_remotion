@@ -139,12 +139,11 @@ export const SourceWizardModal: React.FC<SourceWizardModalProps> = ({
   const [odmMode, setOdmMode] = useState(false);
   const [autoOnlineImages, setAutoOnlineImages] = useState(true);
   const [durationSeconds, setDurationSeconds] = useState<number>(300);
-  const [videoTheme, setVideoTheme] = useState<VideoThemeChoice>('auto');
+  const [videoTheme, setVideoTheme] = useState<VideoThemeChoice>('amber-explainer');
   const [researchText, setResearchText] = useState('');
   const [brief, setBrief] = useState<TrainingBrief>({
     audience: 'Professionals',
     objective: '',
-    tone: 'calm-instructional',
     sourceUrls: [],
   });
   const [sourceUrlsText, setSourceUrlsText] = useState('');
@@ -225,12 +224,15 @@ export const SourceWizardModal: React.FC<SourceWizardModalProps> = ({
       setTopic(recovery.topic || '');
       setOdmMode(Boolean(recovery.odmMode));
       setDurationSeconds(Math.max(300, Math.min(1200, recovery.durationSeconds || 300)));
-      setVideoTheme(recovery.videoTheme || 'auto');
+      setVideoTheme(isVideoThemeId(recovery.videoTheme) ? recovery.videoTheme : 'amber-explainer');
       setResearchText(recovery.researchText || '');
-      setBrief(recovery.brief || {
+      setBrief(recovery.brief ? {
+        audience: recovery.brief.audience,
+        objective: recovery.brief.objective,
+        sourceUrls: recovery.brief.sourceUrls,
+      } : {
         audience: 'Professionals',
         objective: '',
-        tone: 'calm-instructional',
         sourceUrls: [],
       });
       setSourceUrlsText((recovery.brief?.sourceUrls || []).join('\n'));
@@ -958,7 +960,7 @@ export const SourceWizardModal: React.FC<SourceWizardModalProps> = ({
                 教學簡報
               </h3>
               <p className="mt-1 text-[11px] text-slate-500">
-                指定受眾、學習成果與語氣，讓場景順序與解說深度保持一致。
+                指定受眾與學習成果，讓場景順序與解說深度保持一致。
               </p>
             </div>
             <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
@@ -974,21 +976,6 @@ export const SourceWizardModal: React.FC<SourceWizardModalProps> = ({
                   placeholder="例如：5 年以上經驗的系統設計工程師"
                   className="w-full rounded-lg border border-slate-700 bg-slate-900 px-3.5 py-2.5 text-sm text-white placeholder:text-slate-500 focus:border-cyan-400 focus:outline-none"
                 />
-              </div>
-              <div>
-                <label htmlFor="lesson-tone" className="mb-1.5 block text-[11px] font-semibold text-slate-400">
-                  敘事語氣
-                </label>
-                <select
-                  id="lesson-tone"
-                  value={brief.tone}
-                  onChange={(e) => setBrief((current) => ({ ...current, tone: e.target.value as TrainingBrief['tone'] }))}
-                  className="w-full rounded-lg border border-slate-700 bg-slate-900 px-3.5 py-2.5 text-sm text-white focus:border-cyan-400 focus:outline-none"
-                >
-                  <option value="calm-instructional">沉穩教學</option>
-                  <option value="editorial">編輯敘事</option>
-                  <option value="technical-documentary">技術紀錄片</option>
-                </select>
               </div>
               <div className="md:col-span-2">
                 <label htmlFor="lesson-objective" className="mb-1.5 block text-[11px] font-semibold text-slate-400">
@@ -1065,58 +1052,9 @@ export const SourceWizardModal: React.FC<SourceWizardModalProps> = ({
               3. 影片背景主題
             </legend>
             <p className="mb-3 text-[11px] text-slate-500">
-              預設由 AI 依主題與 Remotion 元素自動配對背景主題（各場景仍可自由組合 Remotion 元件，不限於固定圖表範本）；也可手動鎖定單一風格。
+              所有影片固定使用「琥珀動態解說」；場景仍會依腳本自由組合 Remotion 元件、圖表與轉場。
             </p>
-            <div className="grid grid-cols-2 gap-3 lg:grid-cols-3">
-              <label
-                className={`group cursor-pointer border p-2 transition focus-within:ring-2 focus-within:ring-cyan-400/70 ${
-                  videoTheme === 'auto'
-                    ? 'border-cyan-400 bg-cyan-500/[0.08]'
-                    : 'border-slate-800 bg-slate-950/40 hover:border-slate-600'
-                }`}
-              >
-                <input
-                  type="radio"
-                  name="video-theme"
-                  value="auto"
-                  checked={videoTheme === 'auto'}
-                  onChange={() => {
-                    setVideoTheme('auto');
-                    window.requestAnimationFrame(() =>
-                      themePreviewRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' })
-                    );
-                  }}
-                  className="sr-only"
-                />
-                <span
-                  className="relative flex aspect-video flex-col items-center justify-center overflow-hidden border border-cyan-500/35 bg-gradient-to-br from-slate-950 via-cyan-950/40 to-emerald-950/30 px-3 text-center"
-                  aria-hidden="true"
-                >
-                  <Sparkles className="h-5 w-5 text-cyan-300" />
-                  <span className="mt-1.5 text-[10px] font-bold tracking-wider text-cyan-200">
-                    AI AUTO + ELEMENTS
-                  </span>
-                  <span className="mt-0.5 text-[9px] text-slate-400">
-                    自動配對主題與 Remotion 元件
-                  </span>
-                </span>
-                <span className="mt-2 flex items-start gap-2">
-                  <span
-                    className={`mt-0.5 grid h-4 w-4 shrink-0 place-items-center rounded-full border ${
-                      videoTheme === 'auto' ? 'border-cyan-300 bg-cyan-400' : 'border-slate-600'
-                    }`}
-                    aria-hidden="true"
-                  >
-                    {videoTheme === 'auto' && <span className="h-1.5 w-1.5 rounded-full bg-slate-950" />}
-                  </span>
-                  <span className="min-w-0">
-                    <span className="block text-[11px] font-bold text-slate-100">AI 自動配對（建議）</span>
-                    <span className="mt-0.5 block text-[10px] leading-4 text-slate-400">
-                      依主題挑選底圖風格，並放開場景自由組合 Remotion 元件
-                    </span>
-                  </span>
-                </span>
-              </label>
+            <div className="grid max-w-sm grid-cols-1 gap-3">
               {VIDEO_THEMES.map((theme) => {
                 const selected = videoTheme === theme.id;
                 return (
@@ -1207,18 +1145,15 @@ export const SourceWizardModal: React.FC<SourceWizardModalProps> = ({
               <div className="mb-2 flex items-center justify-between gap-3">
                 <div>
                   <div className="text-[10px] font-bold uppercase tracking-wider text-slate-500">
-                    {videoTheme === 'auto' ? '主題預覽（AI 依主題自動建議）' : '主題預覽'}
+                    影片背景主題預覽
                   </div>
                   <div className="mt-0.5 text-xs font-bold text-slate-100">
                     {selectedVideoTheme.name}
-                    {videoTheme === 'auto' && (
-                      <span className="ml-2 text-[10px] font-normal text-cyan-300">
-                        {planDraft?.videoThemeReason || autoPreviewTheme.videoThemeReason}
-                      </span>
-                    )}
+                    <span className="ml-2 text-[10px] font-normal text-cyan-300">
+                      固定套用至所有場景
+                    </span>
                   </div>
                 </div>
-                <div className="text-right text-[10px] leading-4 text-slate-500">點選上方任一主題<br />立即更新下方畫面</div>
               </div>
               <div
                 className="relative aspect-video overflow-hidden border shadow-[0_16px_40px_rgba(0,0,0,.28)]"
@@ -1253,6 +1188,13 @@ export const SourceWizardModal: React.FC<SourceWizardModalProps> = ({
                 {selectedVideoTheme.layout === 'lab-notebook' && (
                   <div className="pointer-events-none absolute inset-y-8 left-8 w-px opacity-60" style={{ backgroundColor: selectedVideoTheme.secondaryAccent }} />
                 )}
+                {selectedVideoTheme.layout === 'explainer-canvas' && (
+                  <div className="pointer-events-none absolute inset-0 opacity-60">
+                    <span className="absolute left-7 top-10 h-3 w-10 border-l border-t sm:left-10 sm:top-12" style={{ borderColor: selectedVideoTheme.accentColor }} />
+                    <span className="absolute bottom-20 right-7 h-3 w-10 border-b border-r sm:right-10" style={{ borderColor: selectedVideoTheme.accentColor }} />
+                    <span className="absolute bottom-[36%] left-[12%] h-px w-[76%]" style={{ backgroundColor: `${selectedVideoTheme.secondaryAccent}28` }} />
+                  </div>
+                )}
                 <div className="absolute inset-x-5 top-4 flex items-center justify-between sm:inset-x-7 sm:top-5">
                   <div className="flex items-center gap-2">
                     <span
@@ -1263,12 +1205,14 @@ export const SourceWizardModal: React.FC<SourceWizardModalProps> = ({
                     </span>
                     <span className="hidden text-[9px] text-white/45 sm:block" style={{ fontFamily: selectedVideoTheme.labelFontFamily }}>PCIe 訊號完整性分析</span>
                   </div>
-                  <span
-                    className="px-2 py-1 text-[8px] font-bold text-white/80 sm:text-[10px]"
-                    style={{ backgroundColor: selectedVideoTheme.hudSurface }}
-                  >
-                    SCENE 03 / 08
-                  </span>
+                  {selectedVideoTheme.layout !== 'explainer-canvas' && (
+                    <span
+                      className="px-2 py-1 text-[8px] font-bold text-white/80 sm:text-[10px]"
+                      style={{ backgroundColor: selectedVideoTheme.hudSurface }}
+                    >
+                      SCENE 03 / 08
+                    </span>
+                  )}
                 </div>
 
                 <div
@@ -1281,11 +1225,11 @@ export const SourceWizardModal: React.FC<SourceWizardModalProps> = ({
                     borderLeft: selectedVideoTheme.layout === 'drafting-sheet' ? `2px solid ${selectedVideoTheme.accentColor}` : undefined,
                   }}
                 >
-                  <div className="mb-1 text-[9px] font-bold tracking-[.12em] sm:text-[10px]" style={{ color: selectedVideoTheme.accentColor, fontFamily: selectedVideoTheme.labelFontFamily }}>
+                  <div className="mb-1 text-[6px] font-bold tracking-[.12em] sm:text-[10px]" style={{ color: selectedVideoTheme.accentColor, fontFamily: selectedVideoTheme.labelFontFamily }}>
                     HIGH-SPEED SIGNAL PATH
                   </div>
                   <div
-                    className="text-lg leading-tight text-white sm:text-2xl"
+                    className="text-[11px] leading-tight text-white sm:text-2xl"
                     style={{ fontFamily: selectedVideoTheme.titleFontFamily, fontWeight: selectedVideoTheme.titleWeight, letterSpacing: selectedVideoTheme.titleLetterSpacing }}
                   >
                     PCIe Link Training 訊號鏈
@@ -1301,27 +1245,34 @@ export const SourceWizardModal: React.FC<SourceWizardModalProps> = ({
                     rotate: selectedVideoTheme.layout === 'lab-notebook' ? '-1deg' : undefined,
                   }}
                 >
-                  <div className="border p-2 sm:p-3" style={{ backgroundColor: selectedVideoTheme.panelSurface, borderColor: selectedVideoTheme.panelBorder, borderRadius: selectedVideoTheme.panelRadius / 2 }}>
-                    <div className="mb-2 h-1 w-10" style={{ backgroundColor: selectedVideoTheme.accentColor }} />
-                    <div className="text-[8px] font-bold text-white sm:text-xs" style={{ fontFamily: selectedVideoTheme.labelFontFamily }}>Root Port</div>
-                    <div className="mt-1 h-1.5 w-full bg-white/10"><span className="block h-full w-2/3" style={{ backgroundColor: `${selectedVideoTheme.accentColor}99` }} /></div>
+                  <div className="border p-1.5 sm:p-3" style={{ backgroundColor: selectedVideoTheme.panelSurface, borderColor: selectedVideoTheme.panelBorder, borderRadius: selectedVideoTheme.panelRadius / 2 }}>
+                    <div className="mb-1 h-0.5 w-7 sm:mb-2 sm:h-1 sm:w-10" style={{ backgroundColor: selectedVideoTheme.accentColor }} />
+                    <div className="text-[6px] font-bold text-white sm:text-xs" style={{ fontFamily: selectedVideoTheme.labelFontFamily }}>Root Port</div>
+                    <div className="mt-0.5 h-0.5 w-full bg-white/10 sm:mt-1 sm:h-1.5"><span className="block h-full w-2/3" style={{ backgroundColor: `${selectedVideoTheme.accentColor}99` }} /></div>
                   </div>
                   <div className={selectedVideoTheme.layout === 'split-console' ? 'relative ml-auto h-8 w-px sm:h-12' : 'relative h-px w-12 sm:w-24'} style={{ backgroundColor: selectedVideoTheme.secondaryAccent }}>
                     <span className={`absolute h-3 w-3 rotate-45 border-r border-t ${selectedVideoTheme.layout === 'split-console' ? '-bottom-1 -right-1.5 rotate-[135deg]' : '-right-1 -top-1.5'}`} style={{ borderColor: selectedVideoTheme.secondaryAccent }} />
                   </div>
-                  <div className="border p-2 sm:p-3" style={{ backgroundColor: selectedVideoTheme.panelSurface, borderColor: selectedVideoTheme.panelBorder, borderRadius: selectedVideoTheme.panelRadius / 2 }}>
-                    <div className="mb-2 h-1 w-10" style={{ backgroundColor: selectedVideoTheme.secondaryAccent }} />
-                    <div className="text-[8px] font-bold text-white sm:text-xs" style={{ fontFamily: selectedVideoTheme.labelFontFamily }}>Endpoint</div>
-                    <div className="mt-1 h-1.5 w-full bg-white/10"><span className="block h-full w-4/5" style={{ backgroundColor: `${selectedVideoTheme.secondaryAccent}99` }} /></div>
+                  <div className="border p-1.5 sm:p-3" style={{ backgroundColor: selectedVideoTheme.panelSurface, borderColor: selectedVideoTheme.panelBorder, borderRadius: selectedVideoTheme.panelRadius / 2 }}>
+                    <div className="mb-1 h-0.5 w-7 sm:mb-2 sm:h-1 sm:w-10" style={{ backgroundColor: selectedVideoTheme.secondaryAccent }} />
+                    <div className="text-[6px] font-bold text-white sm:text-xs" style={{ fontFamily: selectedVideoTheme.labelFontFamily }}>Endpoint</div>
+                    <div className="mt-0.5 h-0.5 w-full bg-white/10 sm:mt-1 sm:h-1.5"><span className="block h-full w-4/5" style={{ backgroundColor: `${selectedVideoTheme.secondaryAccent}99` }} /></div>
                   </div>
                 </div>
 
                 <div
-                  className="absolute inset-x-5 bottom-4 border px-3 py-2 text-center text-[9px] font-semibold leading-4 text-white/90 sm:inset-x-14 sm:bottom-5 sm:px-5 sm:py-3 sm:text-xs"
-                  style={{ backgroundColor: selectedVideoTheme.captionSurface, borderColor: selectedVideoTheme.panelBorder, fontFamily: selectedVideoTheme.titleFontFamily, borderRadius: selectedVideoTheme.panelRadius / 2 }}
+                  className="absolute inset-x-5 bottom-3 border px-2 py-1 text-center text-[6px] font-semibold leading-[1.35] text-white/90 sm:inset-x-14 sm:bottom-5 sm:px-5 sm:py-3 sm:text-xs sm:leading-4"
+                  style={{
+                    backgroundColor: selectedVideoTheme.layout === 'explainer-canvas' ? 'transparent' : selectedVideoTheme.captionSurface,
+                    borderColor: selectedVideoTheme.layout === 'explainer-canvas' ? 'transparent' : selectedVideoTheme.panelBorder,
+                    fontFamily: selectedVideoTheme.titleFontFamily,
+                    borderRadius: selectedVideoTheme.layout === 'explainer-canvas' ? 0 : selectedVideoTheme.panelRadius / 2,
+                  }}
                 >
                   先確認參考時脈與重置信號，再驗證鏈路訓練是否穩定完成。
-                  <span className="absolute inset-x-0 bottom-0 h-0.5" style={{ background: `linear-gradient(90deg, ${selectedVideoTheme.accentColor}, ${selectedVideoTheme.secondaryAccent})`, width: '42%' }} />
+                  {selectedVideoTheme.layout !== 'explainer-canvas' && (
+                    <span className="absolute inset-x-0 bottom-0 h-0.5" style={{ background: `linear-gradient(90deg, ${selectedVideoTheme.accentColor}, ${selectedVideoTheme.secondaryAccent})`, width: '42%' }} />
+                  )}
                 </div>
               </div>
             </div>

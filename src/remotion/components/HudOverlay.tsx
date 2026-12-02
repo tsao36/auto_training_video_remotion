@@ -71,6 +71,24 @@ const ThemeLayoutFrame: React.FC<{ themeId?: VideoThemeId }> = ({ themeId }) => 
     );
   }
 
+  if (theme.layout === 'explainer-canvas') {
+    return (
+      <div style={{ position: 'absolute', inset: 0, opacity: 0.42 }}>
+        <div style={{ position: 'absolute', left: 74, right: 74, top: 96, height: 1, background: theme.panelBorder }} />
+        <div style={{ position: 'absolute', left: 74, top: 78, width: 42, height: 18, borderLeft: `2px solid ${theme.accentColor}`, borderTop: `2px solid ${theme.accentColor}` }} />
+        <div style={{ position: 'absolute', right: 74, bottom: 184, width: 42, height: 18, borderRight: `2px solid ${theme.accentColor}`, borderBottom: `2px solid ${theme.accentColor}` }} />
+        <div style={{ position: 'absolute', left: 92, top: 158, display: 'grid', gap: 9, fontFamily: theme.labelFontFamily, color: theme.secondaryAccent, fontSize: 11, opacity: 0.48 }}>
+          {['INPUT', 'REASON', 'VERIFY'].map((label, index) => (
+            <div key={label} style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+              <span style={{ width: index === 1 ? 24 : 12, height: 2, background: index === 1 ? theme.accentColor : theme.panelBorder }} />
+              {label}
+            </div>
+          ))}
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div style={{ position: 'absolute', inset: 0, opacity: 0.38 }}>
       <div style={{ position: 'absolute', left: 104, top: 78, bottom: 104, width: 2, background: theme.secondaryAccent }} />
@@ -198,6 +216,24 @@ const ThemeMotionLayer: React.FC<{ themeId?: VideoThemeId }> = ({ themeId }) => 
     );
   }
 
+  if (theme.motion === 'editorial-beats') {
+    const beatFrame = frame % 75;
+    const cursorX = interpolate(beatFrame, [0, 75], [width * 0.12, width * 0.88], {
+      easing: Easing.inOut(Easing.cubic),
+    });
+    const beatOpacity = interpolate(beatFrame, [0, 8, 54, 75], [0, 0.48, 0.48, 0], {
+      extrapolateLeft: 'clamp',
+      extrapolateRight: 'clamp',
+    });
+    return (
+      <div style={{ position: 'absolute', inset: 0, overflow: 'hidden' }}>
+        <div style={{ position: 'absolute', left: width * 0.12, right: width * 0.12, bottom: 182, height: 1, background: `${theme.secondaryAccent}16` }} />
+        <div style={{ position: 'absolute', left: cursorX, bottom: 178, width: 9, height: 9, rotate: '45deg', background: theme.accentColor, opacity: beatOpacity }} />
+        <div style={{ position: 'absolute', right: 112, top: 142, width: 5, height: 5, background: theme.accentColor, opacity: beatOpacity }} />
+      </div>
+    );
+  }
+
   const traceOffset = interpolate(frame % 180, [0, 180], [-80, 80], {
     easing: Easing.inOut(Easing.sin),
   });
@@ -226,6 +262,7 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
   const localFrame = useCurrentFrame();
   const meta = DOMAIN_META[scene.domain];
   const theme = getVideoTheme(videoTheme);
+  const isAmberExplainer = theme.layout === 'explainer-canvas';
   const accent = scene.animation.accentColor || meta.accentColor;
   const captionFontSize = Math.min(80, Math.max(40, captionStyle?.fontSize ?? DEFAULT_VIDEO_CAPTION_STYLE.fontSize));
   const captionFontWeight = captionStyle?.fontWeight ?? DEFAULT_VIDEO_CAPTION_STYLE.fontWeight;
@@ -294,7 +331,7 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
             width: 720,
             height: 720,
             borderRadius: '50%',
-            background: `radial-gradient(circle, ${theme.accentColor}26 0%, transparent 70%)`,
+            background: `radial-gradient(circle, ${theme.accentColor}${isAmberExplainer ? '0D' : '26'} 0%, transparent 70%)`,
             zIndex: 0,
           }}
         />
@@ -302,6 +339,7 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
 
       {/* Top HUD Bar (minimal & unobtrusive; hidden on PPTX, Cover, Chapter Divider, and Golden Quote) */}
       {!isPptxSlide &&
+        !isAmberExplainer &&
         scene.animation.showProgressHud &&
         scene.template !== 'title-hero' &&
         scene.template !== 'chapter-divider' &&
@@ -385,6 +423,45 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
               {formatTime(currentSec)} / {formatTime(totalSec)}
             </div>
           </div>
+        </div>
+      )}
+
+      {!isPptxSlide &&
+        isAmberExplainer &&
+        scene.animation.showProgressHud &&
+        scene.template !== 'title-hero' &&
+        scene.template !== 'chapter-divider' &&
+        scene.template !== 'golden-quote' && (
+        <div
+          style={{
+            position: 'absolute',
+            top: 36,
+            left: 74,
+            right: 74,
+            zIndex: 20,
+            display: 'flex',
+            alignItems: 'center',
+            gap: 12,
+            color: '#F8FAFC',
+            fontFamily: theme.labelFontFamily,
+          }}
+        >
+          <span
+            style={{
+              padding: '5px 9px',
+              border: `1px solid ${accent}77`,
+              color: accent,
+              fontSize: 12,
+              fontWeight: 800,
+              letterSpacing: '0.12em',
+              textTransform: 'uppercase',
+            }}
+          >
+            AI EXPLAINER
+          </span>
+          <span style={{ color: '#A8A29E', fontSize: 13, fontWeight: 600 }}>
+            {scene.chapterTitle || projectTitle}
+          </span>
         </div>
       )}
 
@@ -485,9 +562,9 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
           bottom: 0,
           height: CAPTION_BAND_HEIGHT,
           zIndex: 19,
-          background: `linear-gradient(180deg, ${theme.backgroundColor}F2 0%, ${theme.backgroundColor} 38%)`,
-          borderTop: `1px solid ${accent}33`,
-          boxShadow: `0 -12px 32px ${theme.backgroundColor}99`,
+          background: `linear-gradient(180deg, ${theme.backgroundColor}${isAmberExplainer ? 'B8' : 'F2'} 0%, ${theme.backgroundColor} 38%)`,
+          borderTop: isAmberExplainer ? undefined : `1px solid ${accent}33`,
+          boxShadow: isAmberExplainer ? undefined : `0 -12px 32px ${theme.backgroundColor}99`,
         }}
       />
 
@@ -510,17 +587,19 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
             style={{
               position: 'relative',
               overflow: 'hidden',
-              backgroundColor: theme.captionSurface.replace(/\.[0-9]+\)/, `.${Math.round(captionBackgroundOpacity * 100)})`),
-              border: `1px solid ${accent}44`,
-              borderRadius: 8,
-              padding: '10px 26px 12px',
+              backgroundColor: isAmberExplainer
+                ? 'transparent'
+                : theme.captionSurface.replace(/\.[0-9]+\)/, `.${Math.round(captionBackgroundOpacity * 100)})`),
+              border: isAmberExplainer ? 0 : `1px solid ${accent}44`,
+              borderRadius: isAmberExplainer ? 0 : 8,
+              padding: isAmberExplainer ? '4px 20px 8px' : '10px 26px 12px',
               color: '#F1F5F9',
               fontSize: captionFontSize,
               fontWeight: captionFontWeight,
-              lineHeight: 1.45,
+              lineHeight: 1.38,
               textAlign: 'center',
               maxWidth: captionMaxWidth,
-              boxShadow: `0 10px 32px rgba(0, 0, 0, 0.55), 0 0 20px ${accent}18`,
+              boxShadow: isAmberExplainer ? 'none' : `0 10px 32px rgba(0, 0, 0, 0.55), 0 0 20px ${accent}18`,
               fontFamily: theme.titleFontFamily,
             }}
           >
@@ -538,8 +617,8 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
         </div>
       )}
 
-      {/* Bottom 10-Min Master Progress Bar */}
-      <div
+      {/* Bottom master progress is intentionally absent from the editorial caption layout. */}
+      {!isAmberExplainer && <div
         style={{
           position: 'absolute',
           bottom: 0,
@@ -557,7 +636,7 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
             background: `linear-gradient(90deg, ${meta.secondaryColor}, ${accent})`,
           }}
         />
-      </div>
+      </div>}
     </AbsoluteFill>
   );
 };

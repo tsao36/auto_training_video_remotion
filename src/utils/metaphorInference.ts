@@ -141,7 +141,13 @@ export function inferMetaphorFromScript(
   if (!text) return undefined;
   const lower = text.toLowerCase();
   const sentences = splitShortSentences(script || '');
-  const hasAnalogyCue = /想像|就像|好比|宛如|比喻|類似|門鎖|鑰匙|主鑰|子鑰|衍生|高速公路|紅綠燈|閘門|信封|水管|水壓|盾牌|濾網|imagine|like a|metaphor|analogy|padlock|keyhole/.test(lower);
+  // "think of" is the exact phrasing the generation prompt mandates for English scripts
+  // ("Think of it like..." / "Just like..."), but the model doesn't always include "like" right
+  // after it (e.g. "Think of a VIP lane..."). Missing it here meant alignMetaphorWithScript()
+  // could never auto-correct a wrong preset for scripts using that (very common) phrasing.
+  const hasAnalogyCue = /想像|就像|好比|宛如|比喻|類似|門鎖|鑰匙|主鑰|子鑰|衍生|高速公路|紅綠燈|閘門|信封|水管|水壓|盾牌|濾網|imagine|like a|think of|picture (it|this)|just like|metaphor|analogy|padlock|keyhole/.test(
+    lower
+  );
   const term = extractTechnicalTerm(text, (keyPoints?.[0] || title || '核心機制').slice(0, 18));
 
   if (/(主鑰|子鑰|雙層金鑰|金鑰衍生|衍生出.*(ptk|金鑰)|pmk.*ptk|prf\s*\(|key derivation|master key.*session key)/.test(lower)) {
@@ -281,6 +287,66 @@ export function inferMetaphorFromScript(
   }
 
   return undefined;
+}
+
+function shapeForNarration(text: string, fallback: SvgMotionPrimitiveShape): SvgMotionPrimitiveShape {
+  if (/鎖|门|門|lock/i.test(text)) return 'lock';
+  if (/鑰|钥|key/i.test(text)) return 'key';
+  if (/盾|防護|protect|shield/i.test(text)) return 'shield';
+  if (/信封|信件|封蠟|envelope/i.test(text)) return 'envelope';
+  if (/水管|水壓|pipe/i.test(text)) return 'pipe';
+  if (/閘|關卡|gate/i.test(text)) return 'gate';
+  if (/封包|訊框|packet/i.test(text)) return 'packet';
+  if (/箱|盒|蓋|門|box|door/i.test(text)) return 'rect';
+  if (/拼圖|迷宮|石頭|碎片|puzzle|maze/i.test(text)) return 'node';
+  return fallback;
+}
+
+export function buildScriptAnchoredMetaphor(
+  script: string,
+  title?: string,
+  keyPoints?: string[]
+): MetaphorSceneSpec | undefined {
+  const inferred = inferMetaphorFromScript(script, title, keyPoints);
+  if (inferred) return inferred;
+
+  if (!hasEverydayMetaphor(script)) return undefined;
+  const captions = splitShortSentences(script).filter(Boolean).slice(0, 3).map((sentence) => sentence.slice(0, 36));
+  while (captions.length < 3) {
+    captions.push((keyPoints?.[captions.length - 1] || title || '概念示意').slice(0, 36));
+  }
+  const positions = [220, 600, 980];
+  const objects: SvgMotionObject[] = captions.map((label, index) => ({
+    id: `script-anchor-${index + 1}`,
+    shape: shapeForNarration(label, index === 0 ? 'rect' : index === 1 ? 'node' : 'badge'),
+    label,
+    x: positions[index],
+    y: 320,
+    width: index === 2 ? 230 : 190,
+    height: index === 2 ? 96 : 118,
+    color: index === 0 ? '#F59E0B' : index === 1 ? '#38BDF8' : '#10B981',
+  }));
+
+  const beatCaptions: [string, string?, string?] = [captions[0], captions[1], captions[2]];
+  return {
+    mode: 'custom',
+    subjectLabel: title?.slice(0, 24) || captions[1],
+    actorLabel: captions[0],
+    outcomeLabel: captions[2],
+    outcome: 'compare',
+    beatCaptions,
+    svgMotionSpec: {
+      stageWidth: DEFAULT_SVG_STAGE_WIDTH,
+      stageHeight: DEFAULT_SVG_STAGE_HEIGHT,
+      objects,
+      steps: [
+        { target: 'script-anchor-1', action: 'enter', beat: 0 },
+        { target: 'script-anchor-2', action: 'enter', beat: 1 },
+        { target: 'script-anchor-3', action: 'enter', beat: 2 },
+      ],
+      captionBeats: beatCaptions,
+    },
+  };
 }
 
 export function sanitizeMetaphorScene(raw: unknown): MetaphorSceneSpec | undefined {
@@ -448,6 +514,18 @@ export function validateMetaphorScene(spec: MetaphorSceneSpec): MetaphorValidati
     return issues;
   }
 
+  // Defensive: a malformed/un-sanitized spec (e.g. one that bypassed sanitizeMetaphorScene())
+  // can have valid `objects` but a missing or non-array `steps`. Report it as a lint error
+  // instead of crashing the whole quality-lint pass.
+  if (!Array.isArray(svg.steps)) {
+    issues.push({
+      level: 'error',
+      code: 'metaphor-invalid-steps',
+      message: '自訂 SVG 隱喻動畫的 steps 欄位缺失或格式錯誤（非陣列）。',
+    });
+    return issues;
+  }
+
   const stageW = svg.stageWidth || DEFAULT_SVG_STAGE_WIDTH;
   const stageH = svg.stageHeight || DEFAULT_SVG_STAGE_HEIGHT;
 
@@ -594,6 +672,14 @@ export function alignMetaphorWithScript(
     };
   }
 
+  const hasActionableCustomSpec = Boolean(
+    spec.svgMotionSpec?.objects.length &&
+    spec.svgMotionSpec.steps.length &&
+    (spec.beatCaptions?.length || spec.svgMotionSpec.captionBeats?.length)
+  );
+  if (!hasActionableCustomSpec && hasEverydayMetaphor(script)) {
+    return buildScriptAnchoredMetaphor(script, title, keyPoints) || spec;
+  }
   return spec;
 }
 

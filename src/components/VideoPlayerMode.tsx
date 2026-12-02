@@ -506,6 +506,7 @@ export const VideoPlayerMode: React.FC<VideoPlayerModeProps> = ({
                       videoTheme: loadedProject.videoTheme,
                       backgroundMusic: loadedProject.backgroundMusic,
                       technicalTermsWhitelist: loadedProject.technicalTermsWhitelist?.terms ?? [],
+                      language: loadedProject.language,
                     }}
                     durationInFrames={totalFrames}
                     fps={VIDEO_FPS}

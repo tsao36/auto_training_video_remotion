@@ -10,6 +10,11 @@ import {
 import { collectSceneTextForTermCheck, findRegionalTermMatches } from './regionalTerms';
 import { detectMetaphorScriptMismatch, validateMetaphorScene } from './metaphorInference';
 import {
+  claimsThreeLearningItems,
+  hasLearningVisualCountMismatch,
+  hasThreeOrderedLearningItems,
+} from './learningPreview';
+import {
   isFullViewportPrimitive,
   isStructuredDiagramTemplate,
 } from '../remotion/lib/scene-layout-policy';
@@ -111,6 +116,10 @@ export function evaluateProjectQuality(
     });
   }
 
+  const learningPreviewIndex = scenes.findIndex(
+    (scene, index) => index > 0 && !['title-hero', 'chapter-divider', 'summary-takeaways', 'pptx-slide'].includes(scene.template)
+  );
+
   const maxTitleLen = cjk ? 34 : 72;
   const maxPointLen = cjk ? 42 : 84;
   const nonPptxScenes: SceneSpec[] = [];
@@ -127,6 +136,23 @@ export function evaluateProjectQuality(
     const subtitle = (scene.subtitle || '').trim();
     const script = (scene.script || '').trim();
     const duration = Number(scene.durationSeconds) || 0;
+
+    if (index === learningPreviewIndex) {
+      const previewClaim = `${title}\n${script}\n${scene.visualDescription || ''}`;
+      const visualCountMismatch = hasLearningVisualCountMismatch(scene.visualDescription || '');
+      if (
+        claimsThreeLearningItems(previewClaim) &&
+        (!hasThreeOrderedLearningItems(script, langMeta.value) || !Array.isArray(scene.keyPoints) || scene.keyPoints.length !== 3 || visualCountMismatch)
+      ) {
+        issues.push({
+          level: 'warning',
+          code: 'learning-preview-mismatch',
+          message: '第二幕宣稱會介紹三項學習內容，但旁白、畫面重點或視覺描述未一致列出三項。',
+          sceneIndex: index,
+          sceneId: scene.id,
+        });
+      }
+    }
 
     if (!isPptx && !title) {
       issues.push({

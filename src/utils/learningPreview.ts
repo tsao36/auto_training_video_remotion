@@ -1,4 +1,5 @@
 import type { ContentLanguage } from '../types/training';
+import type { ChapterRoadmapEntry } from './chapterRoadmap';
 
 export interface LearningPreviewSource {
   template: string;
@@ -12,7 +13,7 @@ interface LearningPreviewScene {
   durationSeconds: number;
   keyPoints: string[];
   visualDescription?: string;
-  diagramData?: { chapterList?: string[] };
+  diagramData?: { chapterList?: ChapterRoadmapEntry[] };
 }
 
 export function claimsThreeLearningItems(text: string): boolean {
@@ -80,7 +81,9 @@ export function ensureThreeThingLearningPreview<T extends LearningPreviewScene>(
   const isEnglish = language === 'en-US';
   const isSimplifiedChinese = language === 'zh-CN';
   const candidates = [
-    ...(scene.diagramData?.chapterList || []),
+    ...(scene.diagramData?.chapterList || []).map((entry) =>
+      typeof entry === 'string' ? entry : entry?.title || ''
+    ),
     ...otherScenes
       .filter((source) => source.template === 'chapter-divider')
       .map((source) => source.chapterTitle || source.title),

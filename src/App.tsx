@@ -533,6 +533,8 @@ export function App() {
           language: project.language || DEFAULT_CONTENT_LANGUAGE,
           odmMode: Boolean(project.odmMode),
           llmConfig: project.llmConfig,
+          allScenes: project.scenes,
+          audience: project.brief?.audience,
         }),
       });
       const data = await resp.json();
@@ -1197,6 +1199,7 @@ export function App() {
           captionStyle: targetProject.captionStyle,
           videoTheme: targetProject.videoTheme,
           technicalTermsWhitelist: targetProject.technicalTermsWhitelist?.terms,
+          language: targetProject.language,
         }),
       });
       const { jobId, error } = await resp.json();
@@ -2107,6 +2110,7 @@ export function App() {
                   videoTheme: project.videoTheme,
                   backgroundMusic: project.backgroundMusic,
                   technicalTermsWhitelist: project.technicalTermsWhitelist?.terms ?? [],
+                  language: project.language,
                 }}
                 durationInFrames={totalFrames}
                 fps={VIDEO_FPS}

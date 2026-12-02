@@ -44,6 +44,7 @@ const renderScene = async (index: number) => {
     captionStyle: record.project.captionStyle,
     videoTheme: record.project.videoTheme,
     technicalTermsWhitelist: record.project.technicalTermsWhitelist?.terms ?? [],
+    language: record.project.language,
   };
   const composition = await selectComposition({
     serveUrl,

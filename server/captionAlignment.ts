@@ -1,6 +1,6 @@
 import { spawnSync } from 'node:child_process';
 import type { Caption } from '@remotion/captions';
-import { generateCaptionsFromScript, splitCaptionIntoChunks } from '../src/utils/captions';
+import { generateCaptionsFromScript, mergeDegenerateCaptions, splitCaptionIntoChunks } from '../src/utils/captions';
 
 export interface SilenceInterval {
   startSec: number;
@@ -152,9 +152,12 @@ export function alignCaptionsToSilences(
     };
   });
 
-  // Safety check: if any caption ended up too short (<250ms) or inverted, fall back to proportional timing
+  // Safety check: if any caption ended up too short (<250ms) or inverted, fall back to proportional
+  // timing. generateCaptionsFromScript() now self-merges any degenerate segment it produces, so
+  // `fallback` is guaranteed clean; mergeDegenerateCaptions() here is extra defense-in-depth on the
+  // silence-aligned `captions` path too, in case future changes alter the branching above.
   const hasDegenerateCaption = captions.some((c) => c.endMs - c.startMs < 250);
-  return hasDegenerateCaption ? fallback : captions;
+  return hasDegenerateCaption ? fallback : mergeDegenerateCaptions(captions);
 }
 
 export function generateAlignedCaptions(script: string, durationSec: number, audioPath: string): Caption[] {

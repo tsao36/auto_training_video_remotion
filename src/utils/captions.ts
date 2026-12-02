@@ -269,7 +269,10 @@ export function normalizeSceneCaptions(
     }
   }
 
-  return normalized;
+  // Render-time safety net: catches degenerate segments regardless of which upstream path
+  // produced scene.captions (proportional estimate, silence-aligned TTS, or an already-saved
+  // project from before this normalization existed).
+  return mergeDegenerateCaptions(normalized);
 }
 
 export function generateProjectCaptions(scenes: SceneSpec[]): Array<Caption & { sceneId: string }> {
@@ -310,6 +313,45 @@ export function serializeCaptions(captions: Caption[], format: 'srt' | 'vtt'): s
   return format === 'vtt' ? `WEBVTT\n\n${blocks.join('\n\n')}\n` : `${blocks.join('\n\n')}\n`;
 }
 
+/** Matches (and slightly exceeds) the quality-linter's `caption-timing-degenerate` threshold. */
+const MIN_CAPTION_DURATION_MS = 260;
+
+/**
+ * Merges any caption segment shorter than MIN_CAPTION_DURATION_MS into an adjacent segment
+ * instead of leaving something on screen too briefly to read. Caption timing here comes from
+ * proportional character-length estimation or silence-based audio alignment — both are
+ * approximations, not a verified transcript, so an occasional too-short segment can slip through
+ * (e.g. a trailing one-word phrase after the last detected silence). This is a safety net applied
+ * after generation, not a guarantee built into the splitting/alignment logic itself.
+ */
+export function mergeDegenerateCaptions(captions: Caption[]): Caption[] {
+  if (captions.length <= 1) return captions;
+  const merged: Caption[] = captions.map((c) => ({ ...c }));
+
+  for (let i = 0; i < merged.length && merged.length > 1; i++) {
+    const duration = merged[i].endMs - merged[i].startMs;
+    if (duration >= MIN_CAPTION_DURATION_MS) continue;
+
+    if (i > 0) {
+      const prev = merged[i - 1];
+      prev.text = `${prev.text} ${merged[i].text}`.trim();
+      prev.endMs = Math.max(prev.endMs, merged[i].endMs);
+      prev.timestampMs = Math.round((prev.startMs + prev.endMs) / 2);
+      merged.splice(i, 1);
+      i -= 2; // re-examine the just-extended previous caption on the next loop iteration
+    } else {
+      const next = merged[i + 1];
+      next.text = `${merged[i].text} ${next.text}`.trim();
+      next.startMs = Math.min(merged[i].startMs, next.startMs);
+      next.timestampMs = Math.round((next.startMs + next.endMs) / 2);
+      merged.splice(i, 1);
+      i -= 1;
+    }
+  }
+
+  return merged;
+}
+
 export function generateCaptionsFromScript(script: string, durationSeconds: number): Caption[] {
   const segments = splitCaptionIntoChunks(script);
   const totalDurationMs = Math.round(durationSeconds * 1000);
@@ -319,7 +361,7 @@ export function generateCaptionsFromScript(script: string, durationSeconds: numb
   const totalLength = segments.reduce((sum, segment) => sum + segment.length, 0) || 1;
   let elapsedMs = 0;
 
-  return segments.map((segment, index) => {
+  const captions = segments.map((segment, index) => {
     const endMs = index === segments.length - 1
       ? totalDurationMs
       : Math.max(
@@ -336,4 +378,5 @@ export function generateCaptionsFromScript(script: string, durationSeconds: numb
     elapsedMs = endMs;
     return caption;
   });
+  return mergeDegenerateCaptions(captions);
 }

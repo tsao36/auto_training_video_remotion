@@ -5,6 +5,7 @@ import { createEmptyProject } from '../utils/planGenerator';
 import { TechTrainingVideo, TechTrainingVideoProps } from './TechTrainingVideo';
 import { DataStory } from '../compositions/data-story';
 import { BrowserFlow } from '../compositions/browser-flow';
+import { TitleCard, titleCardDefaultProps } from '../compositions/title-card';
 
 const defaultProject = createEmptyProject('debug-logic');
 
@@ -79,6 +80,15 @@ export const RemotionRoot: React.FC = () => {
         url: 'remotionui.com/docs/components',
         title: 'Remotion 元素瀏覽流程',
       }}
+    />
+    <Composition
+      id="AutomaticRunnerTest"
+      component={TitleCard}
+      durationInFrames={90}
+      fps={30}
+      width={1920}
+      height={1080}
+      defaultProps={titleCardDefaultProps}
     />
     </>
   );

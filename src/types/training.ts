@@ -1,4 +1,5 @@
 import type { Caption } from '@remotion/captions';
+import type { ChapterRoadmapEntry } from '../utils/chapterRoadmap';
 
 export type TechDomain = 'debug-logic' | 'wifi' | 'bluetooth' | 'rf';
 
@@ -98,7 +99,6 @@ export interface LlmConfig {
 export interface TrainingBrief {
   audience: string;
   objective: string;
-  tone: 'calm-instructional' | 'editorial' | 'technical-documentary';
   sourceUrls: string[];
 }
 
@@ -371,7 +371,7 @@ export interface SceneDiagramData {
   chapterNumber?: number;
   totalChapters?: number;
   chapterTitle?: string;
-  chapterList?: string[];
+  chapterList?: ChapterRoadmapEntry[];
   courseDurationLabel?: string;
   courseAudienceLabel?: string;
   nextStepText?: string;
@@ -585,12 +585,7 @@ export const DEFAULT_VIDEO_CAPTION_STYLE: VideoCaptionStyle = {
   backgroundOpacity: 0.9,
 };
 
-export type VideoThemeId =
-  | 'signal-grid'
-  | 'blueprint'
-  | 'carbon-lines'
-  | 'aurora-flow'
-  | 'thermal-paper';
+export type VideoThemeId = 'amber-explainer';
 
 export interface TrainingProject {
   id: string;

@@ -1,6 +1,7 @@
 import React from 'react';
 import { interpolate, spring, useCurrentFrame, useVideoConfig } from 'remotion';
 import type {
+  ContentLanguage,
   MetaphorSceneSpec,
   SvgMotionObject,
   SvgMotionPrimitiveShape,
@@ -25,6 +26,53 @@ interface MetaphorStageProps {
   labelFontFamily?: string;
   titleFontFamily?: string;
   sceneTotalFrames: number;
+  /** Project content language. Defaults to Traditional Chinese when omitted, matching prior behavior. */
+  language?: ContentLanguage;
+}
+
+/**
+ * The 3-step beat-pill labels for each curated preset used to be hardcoded in Traditional
+ * Chinese regardless of the project's language — so an English (or other non-Chinese) video
+ * would show stray untranslated Chinese text burned into the rendered frame. This table keys
+ * the labels by language so StageBeatPills always matches the project's spoken language.
+ * (Other preset-internal fallback strings below `||` are a separate, smaller follow-up.)
+ */
+const PRESET_STEP_LABELS: Record<
+  'key-derivation' | 'highway-lanes' | 'envelope-handshake' | 'traffic-gate' | 'water-pipe-pressure' | 'shield-filter',
+  { zh: [string, string, string]; en: [string, string, string] }
+> = {
+  'key-derivation': {
+    zh: ['01 主鑰輸入', '02 混入原料', '03 衍生子鑰'],
+    en: ['01 Master Key In', '02 Mix Ingredients', '03 Derive Sub-Key'],
+  },
+  'highway-lanes': {
+    zh: ['01 建立車道', '02 並行分流', '03 吞吐倍增'],
+    en: ['01 Build Lanes', '02 Split Traffic', '03 Throughput Up'],
+  },
+  'envelope-handshake': {
+    zh: ['01 寄出封蠟信', '02 核對簽章', '03 雙方授權'],
+    en: ['01 Send Sealed Letter', '02 Verify Seal', '03 Mutual Auth'],
+  },
+  'traffic-gate': {
+    zh: ['01 偵測通道', '02 綠燈開閘', '03 有序放行'],
+    en: ['01 Detect Channel', '02 Green Light', '03 Orderly Pass'],
+  },
+  'water-pipe-pressure': {
+    zh: ['01 上游輸入', '02 瓶頸壓降', '03 擴容暢通'],
+    en: ['01 Upstream In', '02 Bottleneck Drop', '03 Widen & Flow'],
+  },
+  'shield-filter': {
+    zh: ['01 混合輸入', '02 盾牌濾除', '03 乾淨輸出'],
+    en: ['01 Mixed Input', '02 Shield Filters', '03 Clean Output'],
+  },
+};
+
+function getPresetStepLabels(
+  preset: keyof typeof PRESET_STEP_LABELS,
+  language?: ContentLanguage
+): [string, string, string] {
+  const isChinese = language === 'zh-TW' || language === 'zh-CN' || !language;
+  return isChinese ? PRESET_STEP_LABELS[preset].zh : PRESET_STEP_LABELS[preset].en;
 }
 
 const BEAT_BOUNDARIES = [0, 0.35, 0.7] as const;
@@ -411,7 +459,8 @@ const KeyDerivationPreset: React.FC<{
   labelFontFamily: string;
   titleFontFamily: string;
   sceneTotalFrames: number;
-}> = ({ spec, accentColor, secondaryAccent, labelFontFamily, titleFontFamily, sceneTotalFrames }) => {
+  language?: ContentLanguage;
+}> = ({ spec, accentColor, secondaryAccent, labelFontFamily, titleFontFamily, sceneTotalFrames, language }) => {
   const frame = useCurrentFrame();
   const { fps } = useVideoConfig();
   const { activeBeat, s0, s1, s2 } = useBeatSprings(frame, fps, sceneTotalFrames);
@@ -446,7 +495,7 @@ const KeyDerivationPreset: React.FC<{
       </defs>
 
       <StageBeatPills
-        labels={['01 主鑰輸入', '02 混入原料', '03 衍生子鑰']}
+        labels={getPresetStepLabels('key-derivation', language)}
         activeBeat={activeBeat}
         statusColor={statusColor}
         labelFontFamily={labelFontFamily}
@@ -533,7 +582,8 @@ const HighwayLanesPreset: React.FC<{
   labelFontFamily: string;
   titleFontFamily: string;
   sceneTotalFrames: number;
-}> = ({ spec, accentColor, secondaryAccent, labelFontFamily, titleFontFamily, sceneTotalFrames }) => {
+  language?: ContentLanguage;
+}> = ({ spec, accentColor, secondaryAccent, labelFontFamily, titleFontFamily, sceneTotalFrames, language }) => {
   const frame = useCurrentFrame();
   const { fps } = useVideoConfig();
   const { activeBeat, s0, s1, s2 } = useBeatSprings(frame, fps, sceneTotalFrames);
@@ -545,7 +595,7 @@ const HighwayLanesPreset: React.FC<{
   return (
     <svg viewBox="0 0 1200 540" style={{ width: '100%', height: '100%' }}>
       <StageBeatPills
-        labels={['01 建立車道', '02 並行分流', '03 吞吐倍增']}
+        labels={getPresetStepLabels('highway-lanes', language)}
         activeBeat={activeBeat}
         statusColor={s2 > 0.3 ? '#10B981' : accentColor}
         labelFontFamily={labelFontFamily}
@@ -592,7 +642,8 @@ const EnvelopeHandshakePreset: React.FC<{
   labelFontFamily: string;
   titleFontFamily: string;
   sceneTotalFrames: number;
-}> = ({ spec, accentColor, secondaryAccent, labelFontFamily, titleFontFamily, sceneTotalFrames }) => {
+  language?: ContentLanguage;
+}> = ({ spec, accentColor, secondaryAccent, labelFontFamily, titleFontFamily, sceneTotalFrames, language }) => {
   const frame = useCurrentFrame();
   const { fps } = useVideoConfig();
   const { activeBeat, s0, s1, s2 } = useBeatSprings(frame, fps, sceneTotalFrames);
@@ -618,7 +669,7 @@ const EnvelopeHandshakePreset: React.FC<{
       </defs>
 
       <StageBeatPills
-        labels={['01 寄出封蠟信', '02 核對簽章', '03 雙方授權']}
+        labels={getPresetStepLabels('envelope-handshake', language)}
         activeBeat={activeBeat}
         statusColor={statusColor}
         labelFontFamily={labelFontFamily}
@@ -694,7 +745,8 @@ const TrafficGatePreset: React.FC<{
   labelFontFamily: string;
   titleFontFamily: string;
   sceneTotalFrames: number;
-}> = ({ spec, accentColor, secondaryAccent, labelFontFamily, titleFontFamily, sceneTotalFrames }) => {
+  language?: ContentLanguage;
+}> = ({ spec, accentColor, secondaryAccent, labelFontFamily, titleFontFamily, sceneTotalFrames, language }) => {
   const frame = useCurrentFrame();
   const { fps } = useVideoConfig();
   const { activeBeat, s0, s1, s2 } = useBeatSprings(frame, fps, sceneTotalFrames);
@@ -706,7 +758,7 @@ const TrafficGatePreset: React.FC<{
   return (
     <svg viewBox="0 0 1200 540" style={{ width: '100%', height: '100%' }}>
       <StageBeatPills
-        labels={['01 偵測通道', '02 綠燈開閘', '03 有序放行']}
+        labels={getPresetStepLabels('traffic-gate', language)}
         activeBeat={activeBeat}
         statusColor={statusColor}
         labelFontFamily={labelFontFamily}
@@ -753,7 +805,8 @@ const WaterPipePressurePreset: React.FC<{
   labelFontFamily: string;
   titleFontFamily: string;
   sceneTotalFrames: number;
-}> = ({ spec, accentColor, secondaryAccent, labelFontFamily, titleFontFamily, sceneTotalFrames }) => {
+  language?: ContentLanguage;
+}> = ({ spec, accentColor, secondaryAccent, labelFontFamily, titleFontFamily, sceneTotalFrames, language }) => {
   const frame = useCurrentFrame();
   const { fps } = useVideoConfig();
   const { activeBeat, s0, s1, s2 } = useBeatSprings(frame, fps, sceneTotalFrames);
@@ -764,7 +817,7 @@ const WaterPipePressurePreset: React.FC<{
   return (
     <svg viewBox="0 0 1200 540" style={{ width: '100%', height: '100%' }}>
       <StageBeatPills
-        labels={['01 上游輸入', '02 瓶頸壓降', '03 擴容暢通']}
+        labels={getPresetStepLabels('water-pipe-pressure', language)}
         activeBeat={activeBeat}
         statusColor={statusColor}
         labelFontFamily={labelFontFamily}
@@ -817,7 +870,8 @@ const ShieldFilterPreset: React.FC<{
   labelFontFamily: string;
   titleFontFamily: string;
   sceneTotalFrames: number;
-}> = ({ spec, accentColor, labelFontFamily, titleFontFamily, sceneTotalFrames }) => {
+  language?: ContentLanguage;
+}> = ({ spec, accentColor, labelFontFamily, titleFontFamily, sceneTotalFrames, language }) => {
   const frame = useCurrentFrame();
   const { fps } = useVideoConfig();
   const { activeBeat, s0, s1, s2 } = useBeatSprings(frame, fps, sceneTotalFrames);
@@ -828,7 +882,7 @@ const ShieldFilterPreset: React.FC<{
   return (
     <svg viewBox="0 0 1200 540" style={{ width: '100%', height: '100%' }}>
       <StageBeatPills
-        labels={['01 混合輸入', '02 盾牌濾除', '03 乾淨輸出']}
+        labels={getPresetStepLabels('shield-filter', language)}
         activeBeat={activeBeat}
         statusColor={s2 > 0.35 ? '#10B981' : accentColor}
         labelFontFamily={labelFontFamily}
@@ -1161,6 +1215,7 @@ export const MetaphorStage: React.FC<MetaphorStageProps> = ({
   labelFontFamily = 'JetBrains Mono, Consolas, monospace',
   titleFontFamily = 'Inter, "Noto Sans TC", system-ui, sans-serif',
   sceneTotalFrames,
+  language,
 }) => {
   // Render-time semantic alignment guard: guarantees graphics and labels match the scene's script
   const spec = script ? alignMetaphorWithScript(rawSpec, script, title, keyPoints) : rawSpec;
@@ -1205,6 +1260,7 @@ export const MetaphorStage: React.FC<MetaphorStageProps> = ({
             labelFontFamily={labelFontFamily}
             titleFontFamily={titleFontFamily}
             sceneTotalFrames={sceneTotalFrames}
+            language={language}
           />
         ) : spec.preset === 'highway-lanes' ? (
           <HighwayLanesPreset
@@ -1214,6 +1270,7 @@ export const MetaphorStage: React.FC<MetaphorStageProps> = ({
             labelFontFamily={labelFontFamily}
             titleFontFamily={titleFontFamily}
             sceneTotalFrames={sceneTotalFrames}
+            language={language}
           />
         ) : spec.preset === 'envelope-handshake' ? (
           <EnvelopeHandshakePreset
@@ -1223,6 +1280,7 @@ export const MetaphorStage: React.FC<MetaphorStageProps> = ({
             labelFontFamily={labelFontFamily}
             titleFontFamily={titleFontFamily}
             sceneTotalFrames={sceneTotalFrames}
+            language={language}
           />
         ) : spec.preset === 'traffic-gate' ? (
           <TrafficGatePreset
@@ -1232,6 +1290,7 @@ export const MetaphorStage: React.FC<MetaphorStageProps> = ({
             labelFontFamily={labelFontFamily}
             titleFontFamily={titleFontFamily}
             sceneTotalFrames={sceneTotalFrames}
+            language={language}
           />
         ) : spec.preset === 'water-pipe-pressure' ? (
           <WaterPipePressurePreset
@@ -1241,6 +1300,7 @@ export const MetaphorStage: React.FC<MetaphorStageProps> = ({
             labelFontFamily={labelFontFamily}
             titleFontFamily={titleFontFamily}
             sceneTotalFrames={sceneTotalFrames}
+            language={language}
           />
         ) : spec.preset === 'shield-filter' ? (
           <ShieldFilterPreset
@@ -1250,6 +1310,7 @@ export const MetaphorStage: React.FC<MetaphorStageProps> = ({
             labelFontFamily={labelFontFamily}
             titleFontFamily={titleFontFamily}
             sceneTotalFrames={sceneTotalFrames}
+            language={language}
           />
         ) : (
           <LockAndKeyPreset

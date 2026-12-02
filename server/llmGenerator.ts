@@ -26,8 +26,10 @@ import {
 } from '../src/utils/videoThemes';
 import {
   alignMetaphorWithScript,
+  buildScriptAnchoredMetaphor,
   ensureTechnicalThenMetaphorScript,
   ensureUniqueMetaphorSpec,
+  hasEverydayMetaphor,
   inferMetaphorFromScript,
   METAPHOR_PRESET_DESCRIPTIONS,
   sanitizeMetaphorScene,
@@ -1485,7 +1487,8 @@ function toSceneSpecs(
   topic: string,
   colorPalette?: string[],
   outlineText?: string,
-  language: ContentLanguage = DEFAULT_CONTENT_LANGUAGE
+  language: ContentLanguage = DEFAULT_CONTENT_LANGUAGE,
+  childAudience = false
 ): SceneSpec[] {
   const meta = DOMAIN_META[domain];
   const voiceId =
@@ -1523,9 +1526,12 @@ function toSceneSpecs(
     const shouldInferVisualMetaphor =
       raw.sceneRole !== 'learning-preview' &&
       !explicitMetaphor &&
-      METAPHOR_PROMOTABLE_TEMPLATES.has(clampedTemplate);
+      (METAPHOR_PROMOTABLE_TEMPLATES.has(clampedTemplate) || childAudience) &&
+      (childAudience ? hasEverydayMetaphor(script) : true);
     const inferredMetaphor = shouldInferVisualMetaphor
-      ? inferMetaphorFromScript(script, raw.title, keyPoints)
+      ? childAudience
+        ? buildScriptAnchoredMetaphor(script, raw.title, keyPoints)
+        : inferMetaphorFromScript(script, raw.title, keyPoints)
       : undefined;
     const rawMetaphor = explicitMetaphor || inferredMetaphor;
     const metaphorScene = rawMetaphor
@@ -1575,9 +1581,17 @@ function toSceneSpecs(
         ? raw.diagramData!
         : buildSmartFallbackDiagram(topic, domain, template, effect, script)
     );
+    // hasMatchingDiagramData() approves ANY non-empty diagramData for 'element-composed'
+    // scenes without inspecting metaphorScene — so when the LLM's raw metaphorScene fails
+    // sanitizeMetaphorScene() validation (unknown shape IDs, wrong field names, etc.) and no
+    // preset/inferred fallback is available either, baseDiagram can still be carrying that
+    // raw, unvalidated metaphorScene straight from the LLM response. Never let that leak into
+    // the final scene: drop it whenever the sanitized `metaphorScene` variable is empty, so a
+    // malformed metaphor degrades to "no metaphor" instead of crashing the renderer/linter.
+    const { metaphorScene: _rawUnsanitizedMetaphorScene, ...baseDiagramWithoutMetaphor } = baseDiagram;
     const diagramData = metaphorScene
       ? { ...baseDiagram, metaphorScene }
-      : baseDiagram;
+      : baseDiagramWithoutMetaphor;
 
     return {
       id: `scene-${now}-${idx}`,
@@ -1673,20 +1687,30 @@ async function generatePptxPlan(
   let llmScripts: { slideNumber: number; script: string; durationSeconds?: number; effect?: RemotionEffect }[] = [];
   let mode: 'llm' | 'smart-fallback' = 'smart-fallback';
   let note = '已依 PowerPoint 原版投影片 1:1 還原視覺，並依投影片內容生成對應旁白腳本';
+  const childAudience = isChildAudience(params.brief?.audience);
 
   if (canCallLlm) {
     try {
-      const systemPrompt = `You are a technical presentation narrator and Remotion video director.
-The user imported a PowerPoint (.pptx) deck. Remotion will render EVERY slide 100% identically to the PowerPoint slide.
-Your job is to generate the spoken narration script for EACH slide in exact order.
-
-${params.odmMode ? `ODM BEGINNER-MODE RULE:
+      const odmGuidance = params.odmMode
+        ? childAudience
+          ? `KID-SAFE EXPLAINER MODE (configured audience: "${params.brief?.audience}"):
+- Write for a curious young child with ZERO background in the topic's vocabulary.
+- NEVER lead with a technical term, acronym, or raw number from the slide. Start from a concrete, everyday, kid-scale picture that captures the slide's idea, THEN (briefly, optionally) connect it to what the slide shows.
+- Ban raw jargon/acronyms/units from the spoken script; if the slide names something technical, give it a simple friendly nickname instead and keep using that nickname.
+- Keep sentences short (roughly 12 words or fewer) and warm in tone, like a friendly storyteller, while STILL faithfully covering the slide's actual content (title, bullets, numbers) in kid-friendly terms.
+` : `ODM BEGINNER-MODE RULE:
 - Teach as if the audience consists of entry-level engineers with very little topic background.
 - Start from a concrete everyday metaphor or familiar example, then explain the technical concept it maps to.
 - Define jargon immediately in plain language. Avoid unexplained acronyms and abstract leaps.
 - Explain one cause-and-effect step at a time, while keeping every script strictly aligned to its exact slide content.
 - Use short spoken sentences and one practical example or analogy per slide.
-` : ''}CRITICAL RULES:
+`
+        : '';
+      const systemPrompt = `You are a technical presentation narrator and Remotion video director.
+The user imported a PowerPoint (.pptx) deck. Remotion will render EVERY slide 100% identically to the PowerPoint slide.
+Your job is to generate the spoken narration script for EACH slide in exact order.
+
+${odmGuidance}CRITICAL RULES:
 1. You MUST return exactly ${pptxSlides.length} items in "slides", one for each slide (slideNumber 1..${pptxSlides.length}).
 2. STRICT CONTENT MATCHING: Every slide's "script" MUST accurately match, cover, and explain the exact content shown on THAT slide (title, bullets, tables, numbers, terminology, and speaker notes). Do NOT invent unrelated topics or skip the slide's key points.
 3. If speaker notes ("notes") are provided for a slide, faithfully incorporate them into the spoken script.
@@ -2071,6 +2095,46 @@ Return strict JSON:
     };
   });
 
+  const previewSources: LearningPreviewSource[] = scenes.map((scene) => ({
+    template: scene.template,
+    title: scene.title,
+    chapterTitle: scene.chapterTitle,
+    keyPoints: scene.keyPoints,
+  }));
+  scenes = scenes.map((scene, index) => {
+    const isCover = scene.sceneRole === 'cover-introduction' || (index === 0 && scene.template === 'title-hero');
+    const isPreview = scene.sceneRole === 'learning-preview' || (index === 1 && isLearningPreviewScene(scene));
+    if (isCover) {
+      const next = ensureCoverIntroduction(scene, params.title, params.language);
+      return next.script === scene.script
+        ? scene
+        : {
+            ...next,
+            captions: generateCaptionsFromScript(next.script, next.durationSeconds),
+          };
+    }
+    if (isPreview) {
+      const next = ensureThreeThingLearningPreview(scene, previewSources, params.language);
+      return next.script === scene.script && next.keyPoints === scene.keyPoints
+        ? scene
+        : {
+            ...next,
+            captions: generateCaptionsFromScript(next.script, next.durationSeconds),
+          };
+    }
+    const metaphor = sanitizeMetaphorScene(scene.diagramData?.metaphorScene);
+    if (!metaphor) return scene;
+    const alignedMetaphor = alignMetaphorWithScript(metaphor, scene.script, scene.title, scene.keyPoints);
+    return {
+      ...scene,
+      template: 'element-composed',
+      diagramData: {
+        ...(scene.diagramData || {}),
+        metaphorScene: alignedMetaphor,
+      },
+    };
+  });
+
   const totalAdjustments = llmAdjustedCount + deterministicFixes;
   const checkNote = llmReviewed
     ? totalAdjustments > 0
@@ -2151,6 +2215,7 @@ function resolveVideoThemeSelection(params: {
   domain: TechDomain;
   llmTheme?: unknown;
   llmReason?: unknown;
+  childAudience?: boolean;
 }): {
   videoTheme: VideoThemeId;
   videoThemeSource: 'manual' | 'llm' | 'heuristic';
@@ -2181,6 +2246,50 @@ function resolveVideoThemeSelection(params: {
   };
 }
 
+/**
+ * Detects whether the configured `brief.audience` describes a young child (elementary/primary
+ * school age) so the generation prompt can swap from "entry-level engineer" framing to genuinely
+ * child-safe language rules. `audience` is free text (e.g. "elementary school student (8-10 years
+ * old)"), so this is a best-effort keyword/age heuristic, not an exhaustive classifier.
+ *
+ * This exists because `brief.audience` was previously captured in the UI/project data model and
+ * shown as a cosmetic badge on the cover page, but never actually reached the LLM prompt that
+ * writes the scripts — so setting it had zero effect on how hard/jargon-heavy the content was.
+ */
+export function isChildAudience(audience?: string): boolean {
+  if (!audience) return false;
+  const text = audience.toLowerCase();
+  const ageNum = '(?:[4-9]|1[0-2])'; // ages 4-12
+  if (new RegExp(`\\b${ageNum}\\s*(?:-|–|~|to)\\s*${ageNum}\\b`).test(text)) return true;
+  if (new RegExp(`\\b${ageNum}\\s*(?:years?|yrs?|y\\.?o\\.?|歲|岁)`).test(text)) return true;
+  return /elementary|grade\s*school|primary\s*school|\bkids?\b|\bchild(ren)?\b|young\s*learners?|國小|小學生|小学生|幼稚園|幼儿园/.test(
+    text
+  );
+}
+
+/** Advanced RF/wireless diagram templates that are never comprehensible to a child audience no
+ * matter how the script is simplified (literal spectrum/constellation/antenna-array physics). */
+const CHILD_UNSAFE_TEMPLATES = new Set<VisualTemplate>([
+  'ofdm-spectrum',
+  'beamforming-array',
+  'qam-constellation',
+  'rf-link-budget',
+  'mlo-multilink',
+  'signal-waveform',
+]);
+
+/**
+ * Post-hoc safety net for child audiences: prompt instructions alone aren't reliably obeyed by
+ * every model, so any scene that still ended up on an advanced RF/physics template gets remapped
+ * to "element-composed" (metaphor-driven) rather than shipping a raw spectrum/constellation chart.
+ */
+function enforceChildFriendlyTemplates(scenes: LlmScenePayload[], childAudience: boolean): LlmScenePayload[] {
+  if (!childAudience) return scenes;
+  return scenes.map((s) =>
+    CHILD_UNSAFE_TEMPLATES.has(s.template) ? { ...s, template: 'element-composed' as VisualTemplate } : s
+  );
+}
+
 export async function generateVideoPlanWithLlm(input: GeneratePlanParams): Promise<{
   title: string;
   subtitle: string;
@@ -2203,6 +2312,7 @@ export async function generateVideoPlanWithLlm(input: GeneratePlanParams): Promi
   const language = getContentLanguage(params.language || DEFAULT_CONTENT_LANGUAGE);
   const targetDuration = Math.max(15, Math.min(1800, Math.round(params.durationSeconds || 60)));
   const recommendedScenes = Math.max(3, Math.min(120, Math.round(targetDuration / 10)));
+  const childAudience = isChildAudience(params.brief?.audience);
 
   const canCallLlm = Boolean(cfg.apiKey || isLocalLlmEndpoint(cfg.baseUrl));
 
@@ -2218,6 +2328,7 @@ export async function generateVideoPlanWithLlm(input: GeneratePlanParams): Promi
       topic: params.topic,
       rawText: params.rawText,
       domain: resolvedDomain.domain,
+      childAudience,
     });
     return { ...pptxPlan, ...resolvedDomain, ...resolvedTheme };
   }
@@ -2229,25 +2340,49 @@ export async function generateVideoPlanWithLlm(input: GeneratePlanParams): Promi
 
   if (canCallLlm) {
     try {
-      const systemPrompt = `You are a senior technical video director and Remotion motion-graphics designer.
+      // The ODM instruction block and the mandatory per-scene teaching order both branch sharply
+      // when the configured audience is a young child: "entry-level engineer" framing and a
+      // technical-term-FIRST ordering are actively counterproductive for a kid, who has no jargon
+      // vocabulary to anchor to at all. See isChildAudience() for why this exists.
+      const odmModeGuidance = params.odmMode
+    ? childAudience
+      ? `KID-SAFE EXPLAINER MODE (configured audience: "${params.brief?.audience}"):
+- Write for a curious young child with ZERO background in engineering, networking, or technical vocabulary. Assume no prior terms at all.
+- NEVER lead with a technical term, acronym, or a raw number/unit. Start from a concrete, everyday, kid-scale picture (toys, playgrounds, sharing snacks, a crowded hallway, walkie-talkies, etc.).
+- Ban raw engineering jargon, acronyms, protocol/field names, and numeric specs from the spoken script entirely (no "RU", "OFDMA", "dBm", "Mbps", "GATT", frequency/tone counts, etc.). If a name is unavoidable, invent one simple, friendly nickname for it and reuse that nickname consistently instead of the real term.
+- Keep sentences short (roughly 12 words or fewer), warm, and concrete — narrate like a friendly storyteller explaining to a curious kid, never like a lecture or spec sheet.
+- Prioritize a clear, truthful-in-spirit simplification over full engineering precision; it is fine to simplify mechanisms as long as the core cause-and-effect idea is accurate.
+` : `ODM BEGINNER-MODE RULE:
+- Explain to entry-level engineers who have very little background on the topic.
+- Define jargon and acronyms immediately in plain language FIRST, then reinforce every concept with a relatable everyday metaphor and concrete example.
+- Build cause-and-effect in small steps using short, clear spoken sentences.
+- Do not weaken technical accuracy; make unfamiliar concepts understandable through analogy and familiar observations.
+`
+    : '';
+
+  const teachingOrderRule = childAudience
+    ? `(a) FIRST, describe a concrete, everyday, kid-scale picture or scenario that captures the idea — no jargon, no acronyms, no raw numbers.
+    (b) SECOND (optional, brief), you may name the real technical term once in parentheses as a fun bonus fact, but the scene must be fully understandable without it.`
+    : `(a) FIRST, clearly explain the technical term, mechanism, or engineering principle introduced in that scene.
+    (b) SECOND, immediately explain that exact concept using a familiar, common day-to-day metaphor (e.g., 「這就像…」「好比…」「想像…」 in Chinese, or "Think of it like..." / "Just like..." in English).`;
+
+  const templateMenuForAudience = childAudience
+    ? `use the most representative diagram template for the mechanism (e.g., "protocol-timeline", "packet-frame", "state-machine", "code-log", "kpi-metrics", "fault-tree", "comparison-matrix") with topic-specific "diagramData". NEVER use "ofdm-spectrum", "beamforming-array", "qam-constellation", "rf-link-budget", "mlo-multilink", or "signal-waveform" for this audience — raw spectrum/antenna/physics charts are never understandable to a child no matter how the narration is simplified; use "element-composed" + a kid-scale metaphor instead`
+    : `use the most representative technical diagram template (e.g., "protocol-timeline", "packet-frame", "signal-waveform", "state-machine", "code-log", "kpi-metrics", "fault-tree", "comparison-matrix", "packet-simulator", "ofdm-spectrum", "beamforming-array", "qam-constellation", "mlo-multilink", "rf-link-budget") with topic-specific "diagramData"`;
+
+  const systemPrompt = `You are a senior technical video director and Remotion motion-graphics designer.
 Given a topic, total video duration (in seconds), and optional reference notes, generate a complete multi-scene Remotion training video plan as strict JSON.
 
 ${params.colorPalette?.length ? `CUSTOM COLOR PALETTE RULE:
 - Use only these hex codes for accent/highlight/diagram/status colors: ${params.colorPalette.join(', ')}.
 - Let visual and effect semantics decide which palette color fits each scene; do not always reuse the first color.
 - Never introduce an unrelated hex color outside this palette.
-` : ''}${params.odmMode ? `ODM BEGINNER-MODE RULE:
-- Explain to entry-level engineers who have very little background on the topic.
-- Define jargon and acronyms immediately in plain language FIRST, then reinforce every concept with a relatable everyday metaphor and concrete example.
-- Build cause-and-effect in small steps using short, clear spoken sentences.
-- Do not weaken technical accuracy; make unfamiliar concepts understandable through analogy and familiar observations.
-` : ''}CRITICAL RULES:
+` : ''}${odmModeGuidance}CRITICAL RULES:
 1. Total sum of all scenes' durationSeconds MUST equal ${targetDuration} seconds. Aim for ~${recommendedScenes} scenes (each 5–10 seconds, never exceeding 10 seconds per scene so the tempo stays crisp).
 2. EVERY-SCENE TECHNICAL-FIRST + DAY-TO-DAY METAPHOR RULE (MANDATORY FOR ALL TEACHING SCENES):
   - For EVERY teaching scene (every scene except "title-hero", "chapter-divider", and "summary-takeaways"), the spoken "script" MUST follow this exact two-step order:
-    (a) FIRST, clearly explain the technical term, mechanism, or engineering principle introduced in that scene.
-    (b) SECOND, immediately explain that exact concept using a familiar, common day-to-day metaphor (e.g., 「這就像…」「好比…」「想像…」 in Chinese, or "Think of it like..." / "Just like..." in English).
-  - Pair every scene with a representative Remotion graphic matching the context: use "template": "element-composed" with "diagramData.metaphorScene" when the physical metaphor itself is the clearest visual, OR use the most representative technical diagram template (e.g., "protocol-timeline", "packet-frame", "signal-waveform", "state-machine", "code-log", "kpi-metrics", "fault-tree", "comparison-matrix", "packet-simulator", "ofdm-spectrum", "beamforming-array", "qam-constellation", "mlo-multilink", "rf-link-budget") with topic-specific "diagramData".
+    ${teachingOrderRule}
+  - Pair every scene with a representative Remotion graphic matching the context: use "template": "element-composed" with "diagramData.metaphorScene" when the physical metaphor itself is the clearest visual, OR ${templateMenuForAudience}.
 3. LANGUAGE AND SPEECH PACING (VERY IMPORTANT):
   - Write ALL video content in ${language.promptName}: titles, subtitles, narration, key points, visual descriptions, and diagram labels. Translate reference notes when necessary. Preserve technical acronyms, model numbers, units, and product names.
   - Spoken ${language.promptName} runs at approximately ${language.charsPerSecond} characters per second. Keep each script near ${Math.round(language.charsPerSecond * 0.9)} characters per second of scene duration so the narration finishes cleanly.
@@ -2314,7 +2449,7 @@ Return JSON schema:
 {
   "title": "string",
   "subtitle": "string",
-  "videoTheme": "signal-grid|blueprint|carbon-lines|aurora-flow|thermal-paper",
+  "videoTheme": "amber-explainer",
   "videoThemeReason": "short reason in ${language.promptName}",
   "scenes": [tradeoff-spectrum|golden-quote|
     {
@@ -2337,10 +2472,13 @@ Return JSON schema:
     Topic: ${params.topic}
 Target Duration: ${targetDuration} seconds
 Domain: ${input.domain === 'auto' ? 'AI Auto: Do not use a prepackaged technical-domain visual style. Choose every scene and Remotion primitive from the outline and per-scene script context.' : DOMAIN_META[params.domain].label}
+${params.brief?.audience ? `Target Audience: ${params.brief.audience}` : ''}
+${params.brief?.objective ? `Learning Objective: ${params.brief.objective}` : ''}
 ${params.rawText ? `Reference Notes:\n${params.rawText}` : ''}`;
 
       const rawResult = (await callChatCompletionJson(cfg, systemPrompt, userPrompt)) as LlmPlanPayload;
       if (rawResult && Array.isArray(rawResult.scenes) && rawResult.scenes.length > 0) {
+        rawResult.scenes = enforceChildFriendlyTemplates(rawResult.scenes, childAudience);
         rawResult.scenes = splitOverlongScenesForLongForm(rawResult.scenes, targetDuration);
         rawResult.scenes = ensureCourseStructure(rawResult.scenes, {
           topic: rawResult.title || params.topic,
@@ -2353,7 +2491,16 @@ ${params.rawText ? `Reference Notes:\n${params.rawText}` : ''}`;
         rawResult.scenes.forEach((s, i) => {
           s.durationSeconds = balanced[i];
         });
-        const initialScenes = toSceneSpecs(rawResult, params.domain, provider, params.topic, params.colorPalette, params.rawText, language.value);
+        const initialScenes = toSceneSpecs(
+          rawResult,
+          params.domain,
+          provider,
+          params.topic,
+          params.colorPalette,
+          params.rawText,
+          language.value,
+          childAudience
+        );
         const checked = await runRegionalTerminologyCheckStage({
           title: rawResult.title || params.topic,
           subtitle: rawResult.subtitle || DOMAIN_META[params.domain].description,
@@ -2370,6 +2517,7 @@ ${params.rawText ? `Reference Notes:\n${params.rawText}` : ''}`;
           domain: resolvedDomain.domain,
           llmTheme: rawResult.videoTheme,
           llmReason: rawResult.videoThemeReason,
+          childAudience,
         });
         return {
           title: checked.title,
@@ -2391,6 +2539,7 @@ ${params.rawText ? `Reference Notes:\n${params.rawText}` : ''}`;
   }
 
   const fallback = generateFallbackPlan({ ...params, durationSeconds: targetDuration });
+  fallback.scenes = enforceChildFriendlyTemplates(fallback.scenes, childAudience);
   fallback.scenes = ensureCourseStructure(fallback.scenes, {
     topic: fallback.title || params.topic,
     subtitle: fallback.subtitle,
@@ -2402,7 +2551,16 @@ ${params.rawText ? `Reference Notes:\n${params.rawText}` : ''}`;
   fallback.scenes.forEach((s, i) => {
     s.durationSeconds = fallbackBalanced[i];
   });
-  const fallbackScenes = toSceneSpecs(fallback, params.domain, provider, params.topic, params.colorPalette, params.rawText, language.value);
+  const fallbackScenes = toSceneSpecs(
+    fallback,
+    params.domain,
+    provider,
+    params.topic,
+    params.colorPalette,
+    params.rawText,
+    language.value,
+    childAudience
+  );
   const checkedFallback = await runRegionalTerminologyCheckStage({
     title: fallback.title,
     subtitle: fallback.subtitle,
@@ -2416,6 +2574,7 @@ ${params.rawText ? `Reference Notes:\n${params.rawText}` : ''}`;
     topic: params.topic,
     rawText: params.rawText,
     domain: resolvedDomain.domain,
+    childAudience,
   });
   return {
     title: checkedFallback.title,
@@ -2524,6 +2683,7 @@ async function regenerateSceneCore(params: RegenerateSceneParams): Promise<{
   const cfg = resolveLlmConfig(params.llmConfig);
   const language = getContentLanguage(params.language || DEFAULT_CONTENT_LANGUAGE);
   const canCallLlm = Boolean(cfg.apiKey || isLocalLlmEndpoint(cfg.baseUrl));
+  const childAudience = isChildAudience(params.audience);
 
   if (!canCallLlm && language.value !== DEFAULT_CONTENT_LANGUAGE) {
     throw new Error('其他語言的腳本重寫需要可用的 LLM。請先設定 GNAI Token 或本機 LLM 服務。');
@@ -2533,13 +2693,22 @@ async function regenerateSceneCore(params: RegenerateSceneParams): Promise<{
   if (scene.template === 'pptx-slide' && scene.pptxSlide) {
     if (canCallLlm) {
       try {
-        const systemPrompt = `You are a technical presentation narrator.
-Return strict JSON rewriting the spoken narration script for this PowerPoint slide.
-${params.odmMode ? `ODM BEGINNER-MODE:
+        const pptxOdmGuidance = params.odmMode
+          ? childAudience
+            ? `KID-SAFE EXPLAINER MODE (configured audience: "${params.audience}"):
+- Write for a curious young child with ZERO background in the topic's vocabulary.
+- NEVER lead with a technical term, acronym, or raw number from the slide. Start from a concrete, everyday, kid-scale picture, THEN (briefly, optionally) connect it to what the slide shows.
+- Ban raw jargon/acronyms/units from the spoken script; if the slide names something technical, give it a simple friendly nickname instead and keep using that nickname.
+- Keep sentences short (roughly 12 words or fewer) and warm in tone, while STILL faithfully covering the slide's actual content.
+` : `ODM BEGINNER-MODE:
 - Explain for entry-level engineers with very little background.
 - Start with a concrete everyday metaphor or familiar example, then connect it to the exact slide content.
 - Define jargon and acronyms in plain language and explain cause-and-effect step by step.
-` : ''}CRITICAL:
+`
+          : '';
+        const systemPrompt = `You are a technical presentation narrator.
+Return strict JSON rewriting the spoken narration script for this PowerPoint slide.
+${pptxOdmGuidance}CRITICAL:
 - Write in ${language.promptName}. Preserve acronyms, numbers, and product names.
 - The script MUST strictly match and explain the exact content on this PowerPoint slide (title, bodyText, and speaker notes).`;
         const userPrompt = `Slide Title: ${scene.pptxSlide.title}
@@ -2580,20 +2749,35 @@ Return JSON: { "script": "..." }`;
 
   if (canCallLlm) {
     try {
-      const systemPrompt = `You are a Remotion motion-graphics director and technical scriptwriter.
-Return strict JSON updating a single scene.
-${params.odmMode ? `ODM BEGINNER-MODE:
+      const regenOdmGuidance = params.odmMode
+        ? childAudience
+          ? `KID-SAFE EXPLAINER MODE (configured audience: "${params.audience}"):
+- Write for a curious young child with ZERO background in engineering or technical vocabulary.
+- NEVER lead with a technical term, acronym, or raw number/unit. Start from a concrete, everyday, kid-scale picture (toys, playgrounds, sharing snacks, a crowded hallway, etc.).
+- Ban raw engineering jargon, acronyms, and numeric specs from the spoken script; if a name is unavoidable, invent one simple, friendly nickname and reuse it.
+- Keep sentences short (roughly 12 words or fewer), warm, and concrete.
+` : `ODM BEGINNER-MODE:
 - Use metaphors and concrete examples appropriate for entry-level engineers.
 - Define unfamiliar terms immediately and explain cause-and-effect in small steps.
 - Keep the narration accessible without losing technical accuracy.
-` : ''}CRITICAL:
+`
+        : '';
+      const regenTeachingOrderRule = childAudience
+        ? `FIRST describe a concrete, everyday, kid-scale picture that captures the idea — no jargon, no acronyms, no raw numbers. You may name the real technical term once in parentheses afterward as an optional bonus fact.`
+        : `FIRST explain the technical term/mechanism clearly, THEN immediately explain it with a common day-to-day metaphor (e.g. 「這就像…」「好比…」 or "Think of it like...").`;
+      const regenValidTemplates = childAudience
+        ? '["title-hero","element-composed","architecture-flow","protocol-timeline","comparison-matrix","debug-checklist","packet-frame","state-machine","code-log","kpi-metrics","fault-tree","summary-takeaways"] — NEVER use "signal-waveform","ofdm-spectrum","beamforming-array","qam-constellation","mlo-multilink","rf-link-budget" for this audience (raw spectrum/antenna/physics charts are never understandable to a child); use "element-composed" + a kid-scale metaphor instead'
+        : '["title-hero","element-composed","architecture-flow","signal-waveform","protocol-timeline","comparison-matrix","debug-checklist","packet-frame","state-machine","code-log","kpi-metrics","fault-tree","packet-simulator","ofdm-spectrum","beamforming-array","qam-constellation","mlo-multilink","rf-link-budget","summary-takeaways"]';
+      const systemPrompt = `You are a Remotion motion-graphics director and technical scriptwriter.
+Return strict JSON updating a single scene.
+${regenOdmGuidance}CRITICAL:
 - Write any regenerated narration and visual text in ${language.promptName}. Preserve technical acronyms and identifiers.
 - ${getRegionalTerminologyPromptGuidance(language.value)}
-- MANDATORY TEACHING ORDER: In the spoken "script", FIRST explain the technical term/mechanism clearly, THEN immediately explain it with a common day-to-day metaphor (e.g. 「這就像…」「好比…」 or "Think of it like...").
+- MANDATORY TEACHING ORDER: In the spoken "script", ${regenTeachingOrderRule}
 - The spoken "script" (台詞) MUST NOT just read the "keyPoints" or diagram labels. Script explains WHY/HOW; graphics show concise visual anchors.
 - The "template", "effect", and "diagramData" (including "diagramData.metaphorScene" when a physical metaphor is the clearest visual) MUST visually represent the context of the script.
 - Keep one central idea per scene: 2–4 keyPoints, 1–3 Remotion primitives, and no more than 6 primary diagram items. Move detail into narration instead of crowding the screen.
-Valid templates: ["title-hero","element-composed","architecture-flow","signal-waveform","protocol-timeline","comparison-matrix","debug-checklist","packet-frame","state-machine","code-log","kpi-metrics","fault-tree","packet-simulator","ofdm-spectrum","beamforming-array","qam-constellation","mlo-multilink","rf-link-budget","summary-takeaways"]
+Valid templates: ${regenValidTemplates}
 Valid effects: ["signal-pulse","glitch-alert","cascade-reveal","zoom-focus","sweep-scan","packet-traffic"]
 Choose the smallest set of Remotion elements that communicates the scene clearly; never add decorative elements merely to fill space.
 
@@ -2638,10 +2822,13 @@ ${
       const rawScript =
         action === 'sync-visual-to-script' ? scene.script : (res.script || scene.script).trim();
       const regenContentContext = [scene.title, scene.subtitle, rawScript, ...scene.keyPoints].filter(Boolean).join(' ');
-      const nextTemplate =
-        action === 'rewrite-script-no-read'
-          ? scene.template
-          : enforceSemanticTemplateCompatibility(clampedNextTemplate, regenContentContext);
+      const nextTemplate = ((): VisualTemplate => {
+        if (action === 'rewrite-script-no-read') return scene.template;
+        const compat = enforceSemanticTemplateCompatibility(clampedNextTemplate, regenContentContext);
+        // Prompt-only bans aren't reliable (same lesson as enforceChildFriendlyTemplates() for
+        // full-plan generation) — enforce the child-audience RF-template ban post-hoc too.
+        return childAudience && CHILD_UNSAFE_TEMPLATES.has(compat) ? 'element-composed' : compat;
+      })();
       const enforcedRegenScript =
         action === 'sync-visual-to-script'
           ? rawScript
@@ -2677,15 +2864,24 @@ ${
         action === 'rewrite-script-no-read'
           ? sanitizeMetaphorScene(scene.diagramData?.metaphorScene)
           : sanitizeMetaphorScene(baseRawDiagram?.metaphorScene) ||
-            (METAPHOR_PROMOTABLE_TEMPLATES.has(nextTemplate)
+            (childAudience && hasEverydayMetaphor(nextScript)
+              ? buildScriptAnchoredMetaphor(nextScript, scene.title, rawKeyPoints)
+              : METAPHOR_PROMOTABLE_TEMPLATES.has(nextTemplate)
               ? inferMetaphorFromScript(nextScript, scene.title, rawKeyPoints)
               : undefined);
       const alignedRegenMetaphor = regenMetaphorRaw
         ? alignMetaphorWithScript(regenMetaphorRaw, nextScript, scene.title, rawKeyPoints)
         : undefined;
+      // Same leak as ensureCourseStructure()'s toSceneSpecs(): hasMatchingDiagramData() approves
+      // any non-empty diagramData for 'element-composed' without inspecting metaphorScene, so
+      // baseRawDiagram can still be carrying a raw, un-sanitized metaphorScene from res.diagramData
+      // when sanitizeMetaphorScene()/alignMetaphorWithScript() rejected it and no fallback was
+      // available. Strip it so a malformed metaphor never survives into the scene patch.
+      const { metaphorScene: _rawUnsanitizedRegenMetaphorScene, ...baseRawDiagramWithoutMetaphor } =
+        baseRawDiagram || {};
       const rawDiagram = alignedRegenMetaphor
         ? { ...(baseRawDiagram || {}), metaphorScene: alignedRegenMetaphor }
-        : baseRawDiagram;
+        : (baseRawDiagram ? baseRawDiagramWithoutMetaphor : baseRawDiagram);
       const finalRegenTemplate =
         action === 'rewrite-script-no-read'
           ? scene.template
@@ -2760,7 +2956,9 @@ ${
 
   if (action === 'sync-visual-to-script') {
     const inferredTemplate = inferTemplateFromScript(scene.script, scene.template);
-    const inferredMetaphor = METAPHOR_PROMOTABLE_TEMPLATES.has(inferredTemplate)
+    const inferredMetaphor = childAudience && hasEverydayMetaphor(scene.script)
+      ? buildScriptAnchoredMetaphor(scene.script, scene.title, scene.keyPoints)
+      : METAPHOR_PROMOTABLE_TEMPLATES.has(inferredTemplate)
       ? inferMetaphorFromScript(scene.script, scene.title, scene.keyPoints)
       : undefined;
     const nextTemplate: VisualTemplate = inferredMetaphor ? 'element-composed' : inferredTemplate;

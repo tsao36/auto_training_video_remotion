@@ -16,6 +16,7 @@ import { getAudioDurationSec } from './audioDuration';
 import {
   generateVideoPlanWithLlm,
   getEnvLlmStatus,
+  isChildAudience,
   regenerateSceneWithLlm,
   reviewProjectMetaphorsWithLlm,
 } from './llmGenerator';
@@ -36,6 +37,12 @@ import {
   readRemotionCreatePrompt,
 } from './remotionCreateJobs';
 import { ensurePoppingTechnicalTermsPrimitive, generateCaptionsFromScript } from '../src/utils/captions';
+import {
+  alignMetaphorWithScript,
+  buildScriptAnchoredMetaphor,
+  hasEverydayMetaphor,
+  sanitizeMetaphorScene,
+} from '../src/utils/metaphorInference';
 import { evaluateProjectQuality } from '../src/utils/qualityLinter';
 import { splitScriptIntoSentences } from '../src/utils/sentenceEffects';
 import {
@@ -263,13 +270,14 @@ function readSavedProject(id: string): SavedProjectRecord | null {
 }
 
 function normalizeProjectPresentation(project: TrainingProject): TrainingProject {
+  const childAudience = isChildAudience(project.brief?.audience);
   const normalizeScenes = <T extends Partial<SceneSpec>>(scenes: T[] = []): T[] =>
     scenes.map((scene) => {
       if (!scene.script) return scene;
       const configuredDuration = Number(scene.durationSeconds) || 0;
       const ttsDuration = Number(scene.tts?.actualDurationSec) || 0;
       const durationSeconds = ttsDuration > 0 ? ttsDuration : configuredDuration;
-      return {
+      let normalizedScene: T = {
         ...scene,
         captions: durationSeconds > 0
           ? generateCaptionsFromScript(scene.script, durationSeconds)
@@ -279,6 +287,29 @@ function normalizeProjectPresentation(project: TrainingProject): TrainingProject
           scene.remotionPrimitives
         ),
       };
+      const keepsIntentionalLayout =
+        scene.template === 'title-hero' ||
+        scene.template === 'chapter-divider' ||
+        scene.template === 'golden-quote' ||
+        scene.template === 'summary-takeaways' ||
+        scene.template === 'pptx-slide';
+      if (childAudience && !keepsIntentionalLayout && hasEverydayMetaphor(scene.script)) {
+        const existingMetaphor = sanitizeMetaphorScene(scene.diagramData?.metaphorScene);
+        const metaphor = existingMetaphor
+          ? alignMetaphorWithScript(existingMetaphor, scene.script, scene.title, scene.keyPoints)
+          : buildScriptAnchoredMetaphor(scene.script, scene.title, scene.keyPoints);
+        if (metaphor) {
+          normalizedScene = {
+            ...normalizedScene,
+            template: 'element-composed',
+            diagramData: {
+              ...(scene.diagramData || {}),
+              metaphorScene: metaphor,
+            },
+          };
+        }
+      }
+      return normalizedScene;
     });
 
   const stages = project.aiGenerationStages;
@@ -623,9 +654,6 @@ app.post('/api/llm/generate-plan', async (req, res) => {
         ? {
             audience: typeof brief.audience === 'string' ? brief.audience.trim() : 'Professionals',
             objective: typeof brief.objective === 'string' ? brief.objective.trim() : '',
-            tone: brief.tone === 'editorial' || brief.tone === 'technical-documentary'
-              ? brief.tone
-              : 'calm-instructional',
             sourceUrls: Array.isArray(brief.sourceUrls)
               ? brief.sourceUrls.filter((url: unknown): url is string => typeof url === 'string').slice(0, 12)
               : [],
@@ -664,7 +692,7 @@ app.post('/api/llm/generate-plan', async (req, res) => {
 // LLM Edit Logic: sync Remotion graphics/effects to edited script, or rewrite script without reading graphic
 app.post('/api/llm/regenerate-scene', async (req, res) => {
   try {
-    const { topic, scene, action, customPrompt, language, odmMode, llmConfig, rawText } = req.body;
+    const { topic, scene, action, customPrompt, language, odmMode, llmConfig, rawText, allScenes, audience } = req.body;
     if (!scene) {
       res.status(400).json({ error: 'Missing scene payload' });
       return;
@@ -678,6 +706,8 @@ app.post('/api/llm/regenerate-scene', async (req, res) => {
       language: getContentLanguage(language || DEFAULT_CONTENT_LANGUAGE).value,
       odmMode: Boolean(odmMode),
       llmConfig,
+      allScenes: Array.isArray(allScenes) ? allScenes : undefined,
+      audience: typeof audience === 'string' ? audience : undefined,
     });
     res.json(result);
   } catch (err) {
@@ -1288,7 +1318,7 @@ app.post('/api/tts/synthesize', async (req, res) => {
     const ttsLanguage = getContentLanguage(language).value;
     const safeId = (sceneId || `scene-${Date.now()}`).replace(/[^a-zA-Z0-9_-]/g, '');
     const isVoicePreview = safeId.startsWith('voice-preview-');
-    const ttsCacheVersion = 'v4-one-sentence-at-a-time|';
+    const ttsCacheVersion = 'v5-voice-stable-normalized|';
     const cacheHash = crypto
       .createHash('sha1')
       .update(
@@ -1611,12 +1641,13 @@ app.post('/api/preview-stills', async (req, res) => {
       res.status(429).json({ error: `Render queue limit reached (${MAX_CONCURRENT_RENDERS} active)` });
       return;
     }
-    const { projectTitle, scenes, captionStyle, videoTheme, technicalTermsWhitelist } = req.body as {
+    const { projectTitle, scenes, captionStyle, videoTheme, technicalTermsWhitelist, language } = req.body as {
       projectTitle: string;
       scenes: SceneSpec[];
       captionStyle?: TrainingProject['captionStyle'];
       videoTheme?: TrainingProject['videoTheme'];
       technicalTermsWhitelist?: string[];
+      language?: TrainingProject['language'];
     };
     if (!Array.isArray(scenes) || scenes.length === 0) {
       res.status(400).json({ error: '沒有可預覽的場景' });
@@ -1647,6 +1678,7 @@ app.post('/api/preview-stills', async (req, res) => {
           captionStyle,
           videoTheme,
           technicalTermsWhitelist: technicalTermsWhitelist ?? [],
+          language,
         };
 
         const composition = await selectComposition({
@@ -1797,6 +1829,7 @@ app.post('/api/render', async (req, res) => {
           videoTheme: project?.videoTheme,
           backgroundMusic: project?.backgroundMusic,
           technicalTermsWhitelist: project?.technicalTermsWhitelist?.terms ?? [],
+          language: project?.language,
         };
 
         const composition = await selectComposition({

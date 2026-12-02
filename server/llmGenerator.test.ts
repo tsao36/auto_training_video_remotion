@@ -200,6 +200,132 @@ describe('llmGenerator', () => {
     expect(total).toBe(120);
   });
 
+  it('uses script-anchored graphics for child-facing everyday metaphors', async () => {
+    clearLlmEnv();
+    const plannerScenes = [
+      {
+        title: '後量子密碼學',
+        subtitle: '封面',
+        durationSeconds: 8,
+        template: 'title-hero',
+        effect: 'zoom-focus',
+        keyPoints: ['新鎖', '安全'],
+        script: '後量子密碼學入門。',
+      },
+      {
+        title: '新鎖的內部',
+        subtitle: '不同藏法',
+        durationSeconds: 14,
+        template: 'comparison-matrix',
+        effect: 'cascade-reveal',
+        keyPoints: ['拼圖', '迷宮', '石頭'],
+        script: '想像把秘密藏在一張大拼圖裡。第二種藏法像迷宮。第三種藏法像一堆石頭。',
+        diagramData: {
+          comparisonHeaders: ['方法', 'A', 'B'],
+          comparisonRows: [{ metric: '速度', optionA: '快', optionB: '慢' }],
+        },
+      },
+    ];
+    vi.stubGlobal('fetch', vi.fn()
+      .mockResolvedValueOnce(new Response(JSON.stringify({
+        choices: [{ message: { content: JSON.stringify({
+          title: '後量子密碼學',
+          subtitle: '給小朋友的故事',
+          scenes: plannerScenes,
+        }) } }],
+      }), { status: 200, headers: { 'content-type': 'application/json' } }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({
+        choices: [{ message: { content: JSON.stringify({
+          title: '後量子密碼學',
+          subtitle: '給小朋友的故事',
+          scenes: Array.from({ length: 4 }, (_, index) => ({ index })),
+        }) } }],
+      }), { status: 200, headers: { 'content-type': 'application/json' } }))
+    );
+
+    const result = await generateVideoPlanWithLlm({
+      topic: '後量子密碼學',
+      durationSeconds: 120,
+      domain: 'debug-logic',
+      language: 'zh-TW',
+      brief: {
+        audience: 'elementary school student',
+        objective: '',
+        sourceUrls: [],
+      },
+      llmConfig: {
+        provider: 'openai-compatible',
+        baseUrl: 'https://api.example.com/v1',
+        apiKey: 'unit-test-key',
+        model: 'test-model',
+      },
+    });
+    const scene = result.scenes.find((item) => item.title === '新鎖的內部');
+
+    expect(scene?.template).toBe('element-composed');
+    expect(scene?.diagramData?.metaphorScene?.mode).toBe('custom');
+    expect(scene?.diagramData?.metaphorScene?.beatCaptions?.[0]).toContain('大拼圖');
+    expect(scene?.diagramData?.metaphorScene?.beatCaptions?.[1]).toContain('迷宮');
+    expect(scene?.diagramData?.metaphorScene?.beatCaptions?.[2]).toContain('石頭');
+  });
+
+  it('keeps the localization review from duplicating the learning preview in the cover', async () => {
+    clearLlmEnv();
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(new Response(JSON.stringify({
+        choices: [{ message: { content: JSON.stringify({
+          title: 'Wi-Fi 連線入門',
+          subtitle: '一步步連上網路',
+          scenes: [{
+            title: 'Wi-Fi 連線入門',
+            subtitle: '課程封面',
+            durationSeconds: 12,
+            template: 'title-hero',
+            effect: 'zoom-focus',
+            keyPoints: ['找網路', '握手', '保持穩定'],
+            script: 'Wi-Fi 連線入門。接下來開始探索。',
+          }],
+        }) } }],
+      }), { status: 200, headers: { 'content-type': 'application/json' } }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({
+        choices: [{ message: { content: JSON.stringify({
+          title: 'Wi-Fi 連線入門',
+          subtitle: '一步步連上網路',
+          scenes: [
+            {
+              index: 0,
+              script: 'Wi-Fi 連線入門。這部影片你將學到三件事：第一，發現網路；第二，認證握手；第三，保持穩定。',
+            },
+            {
+              index: 1,
+              script: '這部影片你將學到三件事：第一，發現網路；第二，認證握手。',
+            },
+            { index: 2, script: '今天先從三個重點開始。' },
+          ],
+        }) } }],
+      }), { status: 200, headers: { 'content-type': 'application/json' } }));
+    vi.stubGlobal('fetch', fetchMock);
+
+    const result = await generateVideoPlanWithLlm({
+      topic: 'Wi-Fi 連線入門',
+      durationSeconds: 300,
+      domain: 'debug-logic',
+      language: 'zh-TW',
+      llmConfig: {
+        provider: 'openai-compatible',
+        baseUrl: 'https://api.example.com/v1',
+        apiKey: 'unit-test-key',
+        model: 'test-model',
+      },
+    });
+
+    expect(result.scenes[0].script).not.toContain('三件事');
+    expect(result.scenes[1].script).toContain('三件事');
+    expect(result.scenes[1].script).toContain('第三');
+    expect(result.scenes[0].captions?.map((caption) => caption.text).join('')).not.toContain('三件事');
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
   it('regenerates a scene via smart-fallback when no LLM key is configured', async () => {
     clearLlmEnv();
     const res = await regenerateSceneWithLlm({
@@ -226,8 +352,8 @@ describe('llmGenerator', () => {
                   content: JSON.stringify({
                     title: 'Modern Web Architecture',
                     subtitle: 'AI Element-Composed Walkthrough',
-                    videoTheme: 'aurora-flow',
-                    videoThemeReason: '動態資料流與現代介面示範適合資料極光主題',
+                    videoTheme: 'amber-explainer',
+                    videoThemeReason: '短節奏圖解適合琥珀動態解說主題',
                     scenes: [
                       {
                         title: 'Dashboard Walkthrough',
@@ -274,9 +400,9 @@ describe('llmGenerator', () => {
       },
     });
 
-    expect(result.videoTheme).toBe('aurora-flow');
+    expect(result.videoTheme).toBe('amber-explainer');
     expect(result.videoThemeSource).toBe('llm');
-    expect(result.videoThemeReason).toContain('資料極光');
+    expect(result.videoThemeReason).toContain('琥珀動態解說');
     expect(result.scenes[0].template).toBe('title-hero');
     expect(result.scenes[1].script).toMatch(/three things|三件事/i);
     const dashboardScene = result.scenes.find((scene) => scene.title === 'Dashboard Walkthrough');
@@ -305,7 +431,7 @@ describe('llmGenerator', () => {
                     content: JSON.stringify({
                       title: 'Wi-Fi EAPOL 門禁實戰',
                       subtitle: '金鑰驗證入門',
-                      videoTheme: 'aurora-flow',
+                      videoTheme: 'amber-explainer',
                       scenes: [
                         {
                           title: 'EAPOL 門禁觀念',
@@ -416,7 +542,7 @@ describe('llmGenerator', () => {
                     content: JSON.stringify({
                       title: 'Wi-Fi 7 MLO & EAPOL',
                       subtitle: 'Technical + Everyday Metaphor',
-                      videoTheme: 'signal-grid',
+                      videoTheme: 'amber-explainer',
                       scenes: [
                         {
                           title: '課程導覽',
@@ -540,6 +666,72 @@ describe('llmGenerator', () => {
     expect(dividers.length).toBeGreaterThanOrEqual(2);
     expect(dividers[0].diagramData?.chapterNumber).toBe(1);
     expect(dividers[0].diagramData?.totalChapters).toBe(dividers.length);
+  });
+
+  it('repairs an incomplete Scene 2 learning preview and keeps its hook aligned with three visual points', () => {
+    type Payload = Parameters<typeof ensureCourseStructure>[0][number];
+    const payload = (title: string, template: Payload['template'], overrides: Partial<Payload> = {}): Payload => ({
+      title,
+      subtitle: '',
+      durationSeconds: 8,
+      template,
+      effect: 'cascade-reveal',
+      visualDescription: '',
+      keyPoints: [],
+      script: '',
+      ...overrides,
+    });
+    const scenes: Payload[] = [
+      payload('Wi-Fi 握手', 'title-hero'),
+      payload('你將學到三件事', 'element-composed', {
+        keyPoints: ['AP 與 PC', '認證流程'],
+        visualDescription: '左側文字列出二項學習目標；右側故障示意作為 hook。',
+        script: '這部影片你將學到三件事：第一，AP 與 PC 如何發現彼此；第二，認證與 4-Way Handshake。為何無法上網？',
+      }),
+      ...['裝置如何互相辨識', '認證與金鑰交換', '連線失敗的排查'].map((chapterTitle) =>
+        payload(chapterTitle, 'chapter-divider', { chapterTitle })
+      ),
+      payload('課程總結', 'summary-takeaways'),
+    ];
+
+    const result = ensureCourseStructure(scenes, {
+      topic: 'Wi-Fi 握手',
+      targetSeconds: 60,
+      language: 'zh-TW',
+    });
+
+    expect(result[0].script).not.toMatch(/三件事/);
+    expect(result[1].script).toContain('第三，連線失敗的排查');
+    expect(result[1].script).toContain('為何無法上網？');
+    expect(result[1].keyPoints).toEqual(['裝置如何互相辨識', '認證與金鑰交換', '連線失敗的排查']);
+    expect(result[1].visualDescription).toContain('列出三項學習目標');
+  });
+
+  it('repairs the learning preview after AI regeneration of Scene 2', async () => {
+    clearLlmEnv();
+    const scene = makeScene({
+      id: 'scene-2',
+      index: 1,
+      title: '你將學到三件事',
+      keyPoints: ['AP 與 PC', '認證流程'],
+      script: '這部影片你將學到三件事：第一，AP 與 PC；第二，認證流程。',
+      visualDescription: '左側文字列出二項學習目標。',
+    });
+    const regenerated = await regenerateSceneWithLlm({
+      topic: 'Wi-Fi 握手',
+      scene,
+      allScenes: [
+        makeScene({ id: 'chapter-1', index: 2, template: 'chapter-divider', title: '裝置辨識', chapterTitle: '裝置辨識' }),
+        makeScene({ id: 'chapter-2', index: 3, template: 'chapter-divider', title: '認證流程', chapterTitle: '認證流程' }),
+        makeScene({ id: 'chapter-3', index: 4, template: 'chapter-divider', title: '故障排查', chapterTitle: '故障排查' }),
+      ],
+      action: 'rewrite-script-no-read',
+      language: 'zh-TW',
+    });
+
+    expect(regenerated.scenePatch.script).toContain('第三，故障排查');
+    expect(regenerated.scenePatch.keyPoints).toEqual(['裝置辨識', '認證流程', '故障排查']);
+    expect(regenerated.scenePatch.visualDescription).toContain('列出三項學習目標');
   });
 
   it('guards physical-signal and RF templates against unrelated cryptography or checklist content', () => {

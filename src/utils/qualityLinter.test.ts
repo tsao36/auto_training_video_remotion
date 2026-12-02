@@ -52,6 +52,55 @@ describe('evaluateProjectQuality', () => {
     expect(report.warningCount).toBe(0);
   });
 
+  it('warns when Scene 2 promises three learning items but the script or visuals only provide two', () => {
+    const report = evaluateProjectQuality({
+      title: 'Wi-Fi Handshake',
+      language: 'zh-TW',
+      scenes: [
+        makeScene({ id: 'cover', index: 0, template: 'title-hero' }),
+        makeScene({
+          id: 'preview',
+          index: 1,
+          title: '你將學到三件事',
+          keyPoints: ['裝置辨識', '認證流程'],
+          visualDescription: '左側文字列出二項學習目標。',
+          script: '這部影片你將學到三件事：第一，裝置辨識；第二，認證流程。為何會連線失敗？',
+        }),
+      ],
+    });
+
+    expect(report.issues).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          level: 'warning',
+          code: 'learning-preview-mismatch',
+          sceneIndex: 1,
+          sceneId: 'preview',
+        }),
+      ])
+    );
+  });
+
+  it('accepts a consistent three-item Scene 2 preview', () => {
+    const report = evaluateProjectQuality({
+      title: 'Wi-Fi Handshake',
+      language: 'zh-TW',
+      scenes: [
+        makeScene({ id: 'cover', index: 0, template: 'title-hero' }),
+        makeScene({
+          id: 'preview',
+          index: 1,
+          title: '你將學到三件事',
+          keyPoints: ['裝置辨識', '認證流程', '故障排查'],
+          visualDescription: '左側文字列出三項學習目標。',
+          script: '這部影片你將學到三件事：第一，裝置辨識；第二，認證流程；第三，故障排查。為何會連線失敗？',
+        }),
+      ],
+    });
+
+    expect(report.issues.map((issue) => issue.code)).not.toContain('learning-preview-mismatch');
+  });
+
   it('flags missing titles and exposed internal template labels as errors', () => {
     const report = evaluateProjectQuality({
       title: 'Test',
@@ -148,7 +197,6 @@ describe('evaluateProjectQuality', () => {
       brief: {
         audience: 'Professionals',
         objective: 'Explain the standard',
-        tone: 'calm-instructional',
         sourceUrls: ['https://example.com/spec'],
       },
       researchSources: [],
@@ -165,7 +213,6 @@ describe('evaluateProjectQuality', () => {
       brief: {
         audience: 'Professionals',
         objective: 'Explain the standard',
-        tone: 'calm-instructional',
         sourceUrls: ['https://example.com/spec'],
       },
       researchSources: [{

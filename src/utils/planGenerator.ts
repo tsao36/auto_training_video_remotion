@@ -804,7 +804,7 @@ export function createEmptyProject(domain: TechDomain): TrainingProject {
     height: 1080,
     sourceType: 'topic-llm',
     rawSourceText: '',
-    videoTheme: 'signal-grid',
+    videoTheme: 'amber-explainer',
     captionStyle: { ...DEFAULT_VIDEO_CAPTION_STYLE },
     ttsConfig: {
       defaultProvider: 'openformosa',

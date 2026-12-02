@@ -1,7 +1,8 @@
 import React from 'react';
+import { normalizeChapterRoadmap } from '../../utils/chapterRoadmap';
 import { fitText } from '@remotion/layout-utils';
 import { AbsoluteFill, interpolate, spring, useCurrentFrame, useVideoConfig } from 'remotion';
-import { DOMAIN_META, EFFECT_LABELS, SceneSpec, VideoThemeId } from '../../types/training';
+import { ContentLanguage, DOMAIN_META, EFFECT_LABELS, SceneSpec, VideoThemeId } from '../../types/training';
 import { shouldUsePoppingTechnicalTerms } from '../../utils/captions';
 import { getVideoTheme } from '../../utils/videoThemes';
 
@@ -52,6 +53,7 @@ interface SceneRendererProps {
   assetBaseUrl?: string;
   videoTheme?: VideoThemeId;
   technicalTermsWhitelist?: string[];
+  language?: ContentLanguage;
 }
 
 export const SceneRenderer: React.FC<SceneRendererProps> = ({
@@ -59,6 +61,7 @@ export const SceneRenderer: React.FC<SceneRendererProps> = ({
   assetBaseUrl = '',
   videoTheme,
   technicalTermsWhitelist,
+  language,
 }) => {
   const frame = useCurrentFrame();
   const { fps } = useVideoConfig();
@@ -128,6 +131,7 @@ export const SceneRenderer: React.FC<SceneRendererProps> = ({
   const heroTitleFontSize = computeFittedFontSize(scene.title, 1520, presentationTheme.titleWeight, 56, 84, presentationTheme.titleFontFamily);
 
   const headerLayout = presentationTheme.layout;
+  const isAmberExplainer = headerLayout === 'explainer-canvas';
   const headerCentered = headerLayout === 'flow-canvas';
   const headerReversed = headerLayout === 'split-console';
   const headerStacked = headerLayout === 'drafting-sheet' || headerCentered;
@@ -151,11 +155,12 @@ export const SceneRenderer: React.FC<SceneRendererProps> = ({
               ? '0 8% 4px'
               : undefined,
         borderLeft: headerLayout === 'drafting-sheet' ? `3px solid ${presentationTheme.accentColor}` : undefined,
-        borderBottom: headerLayout === 'lab-notebook'
+        borderBottom: headerLayout === 'lab-notebook' || isAmberExplainer
           ? `1px solid ${presentationTheme.panelBorder}`
           : headerLayout === 'instrument-dock'
             ? `1px solid ${presentationTheme.panelBorder}`
             : undefined,
+        paddingBottom: isAmberExplainer ? 14 : undefined,
         textAlign: headerCentered || headerReversed ? 'center' : 'left',
       }}
     >
@@ -309,6 +314,7 @@ export const SceneRenderer: React.FC<SceneRendererProps> = ({
               labelFontFamily={presentationTheme.labelFontFamily}
               titleFontFamily={presentationTheme.titleFontFamily}
               sceneTotalFrames={sceneTotalFrames}
+              language={language}
             />
           ) : !hasFullViewportElement && (
             <div
@@ -402,7 +408,7 @@ export const SceneRenderer: React.FC<SceneRendererProps> = ({
   if (scene.template === 'title-hero') {
     const heroScale = spring({ frame, fps, config: { damping: 16, stiffness: 110, mass: 0.8 } });
     const barWidth = interpolate(heroScale, [0, 1], [0, 220]);
-    const roadmapItems = (scene.diagramData?.chapterList?.length ? scene.diagramData.chapterList : scene.keyPoints).slice(0, 4);
+    const roadmapItems = normalizeChapterRoadmap(scene.diagramData?.chapterList, scene.keyPoints).slice(0, 4);
     const metaPills = [
       scene.diagramData?.courseDurationLabel,
       scene.diagramData?.totalChapters ? `${scene.diagramData.totalChapters} 大章節` : undefined,
@@ -548,7 +554,8 @@ export const SceneRenderer: React.FC<SceneRendererProps> = ({
                   });
                   return (
                     <div
-                      key={`${pt}-${i}`}
+                      key={`${pt.id || pt.title}-${i}`}
+                      title={pt.visualNote}
                       style={{
                         transform: `translateY(${interpolate(cardSpring, [0, 1], [28, 0])}px)`,
                         opacity: cardSpring,
@@ -572,8 +579,9 @@ export const SceneRenderer: React.FC<SceneRendererProps> = ({
                       >
                         CHAPTER 0{i + 1}
                       </div>
-                      <div style={{ color: '#F8FAFC', fontSize: 25, fontWeight: 800, lineHeight: 1.35 }}>
-                        {pt}
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 10, color: '#F8FAFC', fontSize: 25, fontWeight: 800, lineHeight: 1.35 }}>
+                        {pt.icon && <span aria-hidden="true" style={{ color: accent, fontSize: 20 }}>{pt.icon}</span>}
+                        <span>{pt.title}</span>
                       </div>
                     </div>
                   );

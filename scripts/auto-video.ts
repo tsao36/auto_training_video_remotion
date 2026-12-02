@@ -173,7 +173,13 @@ async function synthesizeSceneAudio(
           speed: scene.tts.speed || 1.08,
           response_format: 'wav',
         }),
-        signal: AbortSignal.timeout(60000),
+        // The local BlueMagpie/OpenFormosa server is CPU-bound and its synthesis time scales
+        // with script length (observed ~20-30s for a short sentence, well over a minute for a
+        // longer scene script). A too-tight timeout here silently abandons a working local TTS
+        // call and falls back to Edge neural TTS, which in turn can fail outright on networks
+        // that interfere with its long-lived WebSocket stream (corporate proxies/DPI) — turning
+        // one slow-but-working scene into a hard pipeline failure. Give it real headroom instead.
+        signal: AbortSignal.timeout(180000),
       });
       if (resp.ok) {
         const buf = Buffer.from(await resp.arrayBuffer());
@@ -500,6 +506,8 @@ async function main() {
       scenes: project.scenes,
       audioBaseUrl: baseUrl,
       captionStyle: project.captionStyle,
+      videoTheme: project.videoTheme,
+      language: project.language,
     };
     const browserExecutable = resolveRemotionBrowserExecutable({
       override: process.env.REMOTION_BROWSER_EXECUTABLE,

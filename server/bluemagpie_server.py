@@ -216,9 +216,29 @@ def _convert_to_wav(raw_bytes: bytes, ext: str, out_wav: Path) -> None:
         tmp_path.unlink(missing_ok=True)
 
 
+def _normalize_narration_text(text: str) -> str:
+    normalized = re.sub(r'["\'“”‘’「」『』]', '', text)
+    normalized = re.sub(r'\(([^()]*)\)', r'。\1。', normalized)
+    if re.search(r'[\u3400-\u9fff]', normalized):
+        normalized = normalized.replace('?', '？')
+        normalized = re.sub(
+            r'\b([A-Z]{2,8})\b',
+            lambda match: ' '.join(match.group(1)),
+            normalized,
+        )
+    normalized = re.sub(r'([。！？])\s*[，。；]+', r'\1', normalized)
+    normalized = re.sub(r'\s+([，。！？；])', r'\1', normalized)
+    return re.sub(r'\s+', ' ', normalized).strip(' ，,；;.')
+
+
 def _split_narration_sentences(text: str) -> list[str]:
-    parts = re.split(r"(?<=[。！？!?])\s*|(?<=\.)\s+(?=\S)|\n+", text.strip())
+    parts = re.split(r"(?<=[。！？!?])\s*|(?<=\.)\s+(?=\S)|\n+", _normalize_narration_text(text))
     return [part.strip() for part in parts if part.strip()]
+
+
+def _voice_seed(voice: str) -> int:
+    digest = hashlib.sha256((voice or 'default').encode('utf-8')).digest()
+    return int.from_bytes(digest[:4], byteorder='big', signed=False)
 
 
 def _waveform_to_wav_bytes(waveform, sample_rate: int) -> bytes:
@@ -457,17 +477,20 @@ class BlueMagpieHandler(BaseHTTPRequestHandler):
                 kwargs["speaker_centroid"] = _BUNDLED_CENTROIDS["hung_yi_lee"]
 
             sentences = _split_narration_sentences(text)
+            import numpy as np
+
             with _MODEL_LOCK:
                 generated_parts = []
+                seed = _voice_seed(voice)
                 for index, sentence in enumerate(sentences):
                     _set_status(
                         "generating",
                         f"正在執行 BlueMagpie 語音推論 ({index + 1}/{len(sentences)} 句 · {_DEVICE.upper()})...",
                     )
+                    torch.manual_seed(seed)
+                    np.random.seed(seed)
                     part_kwargs = {**kwargs, "target_text": sentence}
                     generated_parts.append(model.generate(**part_kwargs).squeeze().cpu().numpy())
-
-            import numpy as np
 
             silence = np.zeros(round(model.sample_rate * 0.35), dtype=np.float32)
             audio = np.concatenate(
