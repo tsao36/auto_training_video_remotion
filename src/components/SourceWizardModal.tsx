@@ -22,6 +22,7 @@ import {
   ContentLanguage,
   LlmConfig,
   ResearchSourceRecord,
+  Scene3dMode,
   TechDomain,
   TrainingBrief,
   TrainingProject,
@@ -74,6 +75,7 @@ type PersistedWizardDraft = {
   inputMode: 'topic-llm' | 'upload';
   topic: string;
   odmMode: boolean;
+  scene3dMode: Scene3dMode;
   durationSeconds: number;
   videoTheme: VideoThemeChoice;
   researchText: string;
@@ -137,6 +139,7 @@ export const SourceWizardModal: React.FC<SourceWizardModalProps> = ({
   const [inputMode, setInputMode] = useState<'topic-llm' | 'upload'>('topic-llm');
   const [topic, setTopic] = useState('');
   const [odmMode, setOdmMode] = useState(false);
+  const [scene3dMode, setScene3dMode] = useState<Scene3dMode>('procedural');
   const [autoOnlineImages, setAutoOnlineImages] = useState(true);
   const [durationSeconds, setDurationSeconds] = useState<number>(300);
   const [videoTheme, setVideoTheme] = useState<VideoThemeChoice>('amber-explainer');
@@ -223,6 +226,7 @@ export const SourceWizardModal: React.FC<SourceWizardModalProps> = ({
       setInputMode(recovery.inputMode || 'topic-llm');
       setTopic(recovery.topic || '');
       setOdmMode(Boolean(recovery.odmMode));
+      setScene3dMode(recovery.scene3dMode === 'blender-models' ? 'blender-models' : 'procedural');
       setDurationSeconds(Math.max(300, Math.min(1200, recovery.durationSeconds || 300)));
       setVideoTheme(isVideoThemeId(recovery.videoTheme) ? recovery.videoTheme : 'amber-explainer');
       setResearchText(recovery.researchText || '');
@@ -330,6 +334,7 @@ export const SourceWizardModal: React.FC<SourceWizardModalProps> = ({
       inputMode,
       topic,
       odmMode,
+      scene3dMode,
       durationSeconds,
       videoTheme,
       researchText,
@@ -363,6 +368,7 @@ export const SourceWizardModal: React.FC<SourceWizardModalProps> = ({
     inputMode,
     topic,
     odmMode,
+    scene3dMode,
     durationSeconds,
     videoTheme,
     researchText,
@@ -501,6 +507,7 @@ export const SourceWizardModal: React.FC<SourceWizardModalProps> = ({
           videoTheme,
           autoOnlineImages,
           odmMode,
+          scene3dMode,
           rawText: rawTextForLlm,
           pptxSlides: pptxSlidesForLlm,
           defaultTtsProvider: ttsProvider,
@@ -602,6 +609,7 @@ export const SourceWizardModal: React.FC<SourceWizardModalProps> = ({
       language,
       topic: preparedSource.topic,
       odmMode,
+      scene3dMode,
       brief: {
         ...brief,
         sourceUrls: sourceUrlsText.split(/\n|,/).map((url) => url.trim()).filter(Boolean),
@@ -662,6 +670,7 @@ export const SourceWizardModal: React.FC<SourceWizardModalProps> = ({
           rawText: preparedSource.rawText,
           sourceType: preparedSource.sourceType,
           sourceFileName: preparedSource.sourceFileName,
+          scene3dMode,
         },
         source: {
           topic: preparedSource.topic,
@@ -883,6 +892,25 @@ export const SourceWizardModal: React.FC<SourceWizardModalProps> = ({
                   </span>
                   <span className={`relative w-9 h-5 shrink-0 rounded-full transition ${odmMode ? 'bg-amber-400' : 'bg-slate-700'}`}>
                     <span className={`absolute top-0.5 w-4 h-4 rounded-full bg-white transition ${odmMode ? 'left-[18px]' : 'left-0.5'}`} />
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={scene3dMode === 'blender-models'}
+                  onClick={() => setScene3dMode((mode) => mode === 'blender-models' ? 'procedural' : 'blender-models')}
+                  className={`mb-2 w-full flex items-center justify-between gap-3 px-3 py-2 rounded-lg border text-left transition ${
+                    scene3dMode === 'blender-models'
+                      ? 'border-cyan-400 bg-cyan-500/15 text-cyan-100'
+                      : 'border-slate-700 bg-slate-900 text-slate-300 hover:border-slate-500'
+                  }`}
+                >
+                  <span>
+                    <span className="block text-xs font-bold">Blender 3D 模型</span>
+                    <span className="block text-[10px] mt-0.5 text-slate-400">內容全部改由 3D 模型場景呈現</span>
+                  </span>
+                  <span className={`relative w-9 h-5 shrink-0 rounded-full transition ${scene3dMode === 'blender-models' ? 'bg-cyan-400' : 'bg-slate-700'}`}>
+                    <span className={`absolute top-0.5 w-4 h-4 rounded-full bg-white transition ${scene3dMode === 'blender-models' ? 'left-[18px]' : 'left-0.5'}`} />
                   </span>
                 </button>
                 <label className="block text-xs font-semibold uppercase tracking-wider text-slate-400 mb-1.5">

@@ -29,6 +29,7 @@ export type VisualTemplate =
   | 'pptx-slide';
 
 export type TtsProvider = 'openformosa' | 'ming-3.0' | 'omnivoice' | 'browser-fallback';
+export type Scene3dMode = 'procedural' | 'blender-models';
 
 export const CONTENT_LANGUAGES = [
   {
@@ -318,6 +319,20 @@ export interface MetaphorSceneSpec {
   svgMotionSpec?: SvgMotionSpec;
 }
 
+export interface Scene3dAsset {
+  url: string;
+  label?: string;
+  targetSize?: number;
+  position?: [number, number, number];
+  rotation?: [number, number, number];
+}
+
+export interface Scene3dSpec {
+  preset: 'wifi-ap-pc' | 'abstract-3d';
+  assets?: Scene3dAsset[];
+  labels?: string[];
+}
+
 export interface SceneReferenceImage {
   localUrl: string;
   title?: string;
@@ -367,6 +382,7 @@ export interface SceneDiagramData {
   rfLinkStages?: RfLinkBudgetStage[];
   rfSensitivityDbm?: number;
   metaphorScene?: MetaphorSceneSpec;
+  modelScene?: Scene3dSpec;
   referenceImage?: SceneReferenceImage;
   chapterNumber?: number;
   totalChapters?: number;
@@ -594,6 +610,7 @@ export interface TrainingProject {
   language?: ContentLanguage;
   topic?: string;
   odmMode?: boolean;
+  scene3dMode?: Scene3dMode;
   brief?: TrainingBrief;
   domain: TechDomain;
   targetDurationSeconds: number;
@@ -630,6 +647,7 @@ export interface TrainingProject {
       sourceType: TrainingProject['sourceType'];
       sourceFileName?: string;
       odmMode?: boolean;
+      scene3dMode?: Scene3dMode;
       language?: ContentLanguage;
       targetDurationSeconds?: number;
       fps?: number;

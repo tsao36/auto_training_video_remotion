@@ -9,6 +9,7 @@ import {
   PptxSlideData,
   RemotionEffect,
   RemotionPrimitive,
+  Scene3dMode,
   SceneDiagramData,
   SceneSpec,
   TechDomain,
@@ -68,6 +69,7 @@ export interface GeneratePlanParams {
   defaultTtsProvider?: TtsProvider;
   language?: ContentLanguage;
   odmMode?: boolean;
+  scene3dMode?: Scene3dMode;
   brief?: TrainingBrief;
   colorPalette?: string[];
   llmConfig?: Partial<LlmConfig>;
@@ -1592,6 +1594,10 @@ function toSceneSpecs(
     const diagramData = metaphorScene
       ? { ...baseDiagram, metaphorScene }
       : baseDiagramWithoutMetaphor;
+    const modelScene = raw.diagramData?.modelScene;
+    if (modelScene) {
+      diagramData.modelScene = modelScene;
+    }
 
     return {
       id: `scene-${now}-${idx}`,
@@ -2369,6 +2375,16 @@ export async function generateVideoPlanWithLlm(input: GeneratePlanParams): Promi
   const templateMenuForAudience = childAudience
     ? `use the most representative diagram template for the mechanism (e.g., "protocol-timeline", "packet-frame", "state-machine", "code-log", "kpi-metrics", "fault-tree", "comparison-matrix") with topic-specific "diagramData". NEVER use "ofdm-spectrum", "beamforming-array", "qam-constellation", "rf-link-budget", "mlo-multilink", or "signal-waveform" for this audience — raw spectrum/antenna/physics charts are never understandable to a child no matter how the narration is simplified; use "element-composed" + a kid-scale metaphor instead`
     : `use the most representative technical diagram template (e.g., "protocol-timeline", "packet-frame", "signal-waveform", "state-machine", "code-log", "kpi-metrics", "fault-tree", "comparison-matrix", "packet-simulator", "ofdm-spectrum", "beamforming-array", "qam-constellation", "mlo-multilink", "rf-link-budget") with topic-specific "diagramData"`;
+  const modelModeGuidance = params.scene3dMode === 'blender-models'
+    ? `3D MODEL RENDERING MODE (MANDATORY):
+- This project must be rendered as 3D-model scenes instead of Remotion diagram/element scenes.
+- Every scene MUST include diagramData.modelScene. Use preset "wifi-ap-pc" only when the content is specifically an access-point and PC Wi-Fi exchange.
+- For every other topic, use preset "abstract-3d" with 2–4 short scene-specific labels describing the actual objects or concepts. NEVER force an access point or laptop into unrelated content.
+- Optional custom GLB assets may be provided in diagramData.modelScene.assets as {url, label, targetSize, position, rotation}; never invent inaccessible URLs.
+- Set remotionPrimitives to []. Keep the existing template field for metadata, but do not design the scene around that 2D template.
+- Describe the 3D staging in visualDescription: object identities, spatial relationship, motion, camera behavior, and focus point.
+`
+    : '';
 
   const systemPrompt = `You are a senior technical video director and Remotion motion-graphics designer.
 Given a topic, total video duration (in seconds), and optional reference notes, generate a complete multi-scene Remotion training video plan as strict JSON.
@@ -2377,7 +2393,7 @@ ${params.colorPalette?.length ? `CUSTOM COLOR PALETTE RULE:
 - Use only these hex codes for accent/highlight/diagram/status colors: ${params.colorPalette.join(', ')}.
 - Let visual and effect semantics decide which palette color fits each scene; do not always reuse the first color.
 - Never introduce an unrelated hex color outside this palette.
-` : ''}${odmModeGuidance}CRITICAL RULES:
+` : ''}${modelModeGuidance}${odmModeGuidance}CRITICAL RULES:
 1. Total sum of all scenes' durationSeconds MUST equal ${targetDuration} seconds. Aim for ~${recommendedScenes} scenes (each 5–10 seconds, never exceeding 10 seconds per scene so the tempo stays crisp).
 2. EVERY-SCENE TECHNICAL-FIRST + DAY-TO-DAY METAPHOR RULE (MANDATORY FOR ALL TEACHING SCENES):
   - For EVERY teaching scene (every scene except "title-hero", "chapter-divider", and "summary-takeaways"), the spoken "script" MUST follow this exact two-step order:

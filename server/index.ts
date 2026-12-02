@@ -632,6 +632,7 @@ app.post('/api/llm/generate-plan', async (req, res) => {
       defaultTtsProvider,
       language,
       odmMode,
+      scene3dMode,
       brief,
       colorPalette,
       llmConfig,
@@ -650,6 +651,7 @@ app.post('/api/llm/generate-plan', async (req, res) => {
       defaultTtsProvider: defaultTtsProvider || 'openformosa',
       language: getContentLanguage(language || DEFAULT_CONTENT_LANGUAGE).value,
       odmMode: Boolean(odmMode),
+      scene3dMode: scene3dMode === 'blender-models' ? 'blender-models' : 'procedural',
       brief: brief && typeof brief === 'object'
         ? {
             audience: typeof brief.audience === 'string' ? brief.audience.trim() : 'Professionals',
@@ -1641,12 +1643,13 @@ app.post('/api/preview-stills', async (req, res) => {
       res.status(429).json({ error: `Render queue limit reached (${MAX_CONCURRENT_RENDERS} active)` });
       return;
     }
-    const { projectTitle, scenes, captionStyle, videoTheme, technicalTermsWhitelist, language } = req.body as {
+    const { projectTitle, scenes, captionStyle, videoTheme, technicalTermsWhitelist, scene3dMode, language } = req.body as {
       projectTitle: string;
       scenes: SceneSpec[];
       captionStyle?: TrainingProject['captionStyle'];
       videoTheme?: TrainingProject['videoTheme'];
       technicalTermsWhitelist?: string[];
+      scene3dMode?: TrainingProject['scene3dMode'];
       language?: TrainingProject['language'];
     };
     if (!Array.isArray(scenes) || scenes.length === 0) {
@@ -1678,6 +1681,7 @@ app.post('/api/preview-stills', async (req, res) => {
           captionStyle,
           videoTheme,
           technicalTermsWhitelist: technicalTermsWhitelist ?? [],
+          scene3dMode: scene3dMode ?? 'procedural',
           language,
         };
 
@@ -1829,6 +1833,7 @@ app.post('/api/render', async (req, res) => {
           videoTheme: project?.videoTheme,
           backgroundMusic: project?.backgroundMusic,
           technicalTermsWhitelist: project?.technicalTermsWhitelist?.terms ?? [],
+          scene3dMode: project?.scene3dMode ?? 'procedural',
           language: project?.language,
         };
 

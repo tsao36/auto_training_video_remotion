@@ -25,6 +25,7 @@ export const RemotionRoot: React.FC = () => {
         scenes: defaultProject.scenes,
         audioBaseUrl: '',
         videoTheme: defaultProject.videoTheme,
+        scene3dMode: defaultProject.scene3dMode ?? 'procedural',
       }}
       calculateMetadata={({ props }) => {
         const typed = props as unknown as TechTrainingVideoProps;

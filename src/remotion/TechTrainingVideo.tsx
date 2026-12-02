@@ -1,6 +1,6 @@
 import React, { useMemo } from 'react';
 import { AbsoluteFill, Audio, Series, useCurrentFrame, useVideoConfig } from 'remotion';
-import { BackgroundMusicConfig, ContentLanguage, SceneSpec, VideoCaptionStyle, VideoThemeId } from '../types/training';
+import { BackgroundMusicConfig, ContentLanguage, Scene3dMode, SceneSpec, VideoCaptionStyle, VideoThemeId } from '../types/training';
 import { normalizeSceneCaptions } from '../utils/captions';
 import { getVideoTheme, getVideoThemeStyle } from '../utils/videoThemes';
 import { HudOverlay } from './components/HudOverlay';
@@ -19,6 +19,7 @@ export interface TechTrainingVideoProps {
   videoTheme?: VideoThemeId;
   backgroundMusic?: BackgroundMusicConfig;
   technicalTermsWhitelist?: string[];
+  scene3dMode?: Scene3dMode;
   /** Project content language, used so language-aware renderers (e.g. metaphor preset labels) never fall back to the wrong language. */
   language?: ContentLanguage;
 }
@@ -31,6 +32,7 @@ export const TechTrainingVideo: React.FC<TechTrainingVideoProps> = ({
   videoTheme,
   backgroundMusic,
   technicalTermsWhitelist,
+  scene3dMode = 'procedural',
   language,
 }) => {
   const { fps, durationInFrames } = useVideoConfig();
@@ -84,6 +86,7 @@ export const TechTrainingVideo: React.FC<TechTrainingVideoProps> = ({
                       assetBaseUrl={audioBaseUrl}
                       videoTheme={videoTheme}
                       technicalTermsWhitelist={approvedTechnicalTerms}
+                      scene3dMode={scene3dMode}
                       language={language}
                     />
                     <ScenePrimitiveLayer

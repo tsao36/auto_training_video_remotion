@@ -1199,6 +1199,7 @@ export function App() {
           captionStyle: targetProject.captionStyle,
           videoTheme: targetProject.videoTheme,
           technicalTermsWhitelist: targetProject.technicalTermsWhitelist?.terms,
+          scene3dMode: targetProject.scene3dMode ?? 'procedural',
           language: targetProject.language,
         }),
       });
@@ -2110,6 +2111,7 @@ export function App() {
                   videoTheme: project.videoTheme,
                   backgroundMusic: project.backgroundMusic,
                   technicalTermsWhitelist: project.technicalTermsWhitelist?.terms ?? [],
+                  scene3dMode: project.scene3dMode ?? 'procedural',
                   language: project.language,
                 }}
                 durationInFrames={totalFrames}

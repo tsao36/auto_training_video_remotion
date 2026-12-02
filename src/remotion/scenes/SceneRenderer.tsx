@@ -2,7 +2,7 @@ import React from 'react';
 import { normalizeChapterRoadmap } from '../../utils/chapterRoadmap';
 import { fitText } from '@remotion/layout-utils';
 import { AbsoluteFill, interpolate, spring, useCurrentFrame, useVideoConfig } from 'remotion';
-import { ContentLanguage, DOMAIN_META, EFFECT_LABELS, SceneSpec, VideoThemeId } from '../../types/training';
+import { ContentLanguage, DOMAIN_META, EFFECT_LABELS, Scene3dMode, SceneSpec, VideoThemeId } from '../../types/training';
 import { shouldUsePoppingTechnicalTerms } from '../../utils/captions';
 import { getVideoTheme } from '../../utils/videoThemes';
 
@@ -46,6 +46,7 @@ import { isFullViewportPrimitive } from '../lib/scene-layout-policy';
 import { MetaphorStage } from '../components/MetaphorStage';
 import { ReferenceImageStage } from '../components/ReferenceImageStage';
 import { PptxSlideRenderer } from './PptxSlideRenderer';
+import { BlenderWifiStage } from './BlenderWifiStage';
 import { WIRELESS_TEMPLATES, WirelessTemplateRenderer } from './WirelessTemplates';
 
 interface SceneRendererProps {
@@ -53,6 +54,7 @@ interface SceneRendererProps {
   assetBaseUrl?: string;
   videoTheme?: VideoThemeId;
   technicalTermsWhitelist?: string[];
+  scene3dMode?: Scene3dMode;
   language?: ContentLanguage;
 }
 
@@ -61,6 +63,7 @@ export const SceneRenderer: React.FC<SceneRendererProps> = ({
   assetBaseUrl = '',
   videoTheme,
   technicalTermsWhitelist,
+  scene3dMode = 'procedural',
   language,
 }) => {
   const frame = useCurrentFrame();
@@ -90,6 +93,10 @@ export const SceneRenderer: React.FC<SceneRendererProps> = ({
     isProgressiveScene
       ? getElementRevealFrame(allCues, itemIndex, itemCount, sceneTotalFrames)
       : defaultFrame;
+
+  if (scene3dMode === 'blender-models') {
+    return <BlenderWifiStage scene={scene} accent={accent} />;
+  }
 
   if (scene.template === 'pptx-slide' && scene.pptxSlide) {
     return (
