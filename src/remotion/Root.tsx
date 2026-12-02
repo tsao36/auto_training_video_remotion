@@ -6,6 +6,7 @@ import { TechTrainingVideo, TechTrainingVideoProps } from './TechTrainingVideo';
 import { DataStory } from '../compositions/data-story';
 import { BrowserFlow } from '../compositions/browser-flow';
 import { TitleCard, titleCardDefaultProps } from '../compositions/title-card';
+import { WifiConnectionProcess } from '../compositions/wifi-connection';
 
 const defaultProject = createEmptyProject('debug-logic');
 
@@ -89,6 +90,14 @@ export const RemotionRoot: React.FC = () => {
       width={1920}
       height={1080}
       defaultProps={titleCardDefaultProps}
+    />
+    <Composition
+      id="WifiConnectionProcess"
+      component={WifiConnectionProcess}
+      durationInFrames={900}
+      fps={30}
+      width={1920}
+      height={1080}
     />
     </>
   );
