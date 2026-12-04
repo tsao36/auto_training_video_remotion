@@ -234,6 +234,29 @@ describe('metaphorInference & quality validation', () => {
     expect(unchanged.added).toBe(false);
     expect(unchanged.script).toBe(enforced.script);
 
+    const usedMetaphorSentences = new Set([enforced.metaphorSentence!]);
+    const duplicate = ensureTechnicalThenMetaphorScript({
+      script: `PTK 是本次連線使用的臨時金鑰。${enforced.metaphorSentence}`,
+      title: 'PTK 金鑰衍生補充',
+      template: 'protocol-timeline',
+      keyPoints: ['PMK', 'ANonce', 'PTK'],
+      language: 'zh-TW',
+      usedMetaphorSentences,
+    });
+    expect(duplicate.added).toBe(false);
+    expect(duplicate.changed).toBe(true);
+    expect(duplicate.script).toBe('PTK 是本次連線使用的臨時金鑰。');
+
+    const legacy = ensureTechnicalThenMetaphorScript({
+      script: '客廳的筆電會收到訊號。這就像機場安檢動線一樣，每個關卡都有清楚分工與核對規則，才能讓整個流程既安全又順暢。',
+      title: '兩端在傳話',
+      template: 'element-composed',
+      keyPoints: ['送出去', '收得到'],
+      language: 'zh-TW',
+    });
+    expect(legacy.script).toBe('客廳的筆電會收到訊號。');
+    expect(legacy.changed).toBe(true);
+
     // Intro title-hero scenes should not be forced
     const hero = ensureTechnicalThenMetaphorScript({
       script: '歡迎來到本課程。',

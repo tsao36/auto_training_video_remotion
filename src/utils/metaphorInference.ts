@@ -784,7 +784,7 @@ export function ensureUniqueMetaphorSpec(
 }
 
 const EVERYDAY_METAPHOR_CUE_RE =
-  /就像|好比|想像|想象|宛如|比喻|把.{1,24}想成|彷彿|仿佛|如同|猶如|犹如|就像在|好比在|像.{1,18}(一樣|一般|時|般)|think of|just like|imagine |similar to|like a |as if |analogy|metaphor/i;
+  /就像|好比|想想|想像|想象|宛如|比喻|把.{1,24}想成|彷彿|仿佛|如同|猶如|犹如|就像在|好比在|像.{1,18}(一樣|一般|時|般)|think of|just like|imagine |similar to|like a |as if |analogy|metaphor/i;
 
 export function hasEverydayMetaphor(script: string): boolean {
   return EVERYDAY_METAPHOR_CUE_RE.test((script || '').trim());
@@ -795,7 +795,7 @@ export function buildContextualEverydayMetaphor(params: {
   script: string;
   keyPoints?: string[];
   language?: ContentLanguage;
-}): { metaphorSentence: string; presetHint?: MetaphorPresetId } {
+}): { metaphorSentence: string; presetHint?: MetaphorPresetId } | null {
   const combined = `${params.title || ''} ${(params.keyPoints || []).join(' ')} ${params.script || ''}`.toLowerCase();
   const isEnglish = params.language === 'en-US';
 
@@ -862,11 +862,8 @@ export function buildContextualEverydayMetaphor(params: {
         : '這就像修車技師先接上診斷電腦看故障碼，按順序逐項排除，而不用把整顆引擎拆開瞎猜。',
     };
   }
-  return {
-    metaphorSentence: isEnglish
-      ? 'Think of it like a well-organized airport checkpoint where every step follows clear rules so passengers move smoothly without mix-ups.'
-      : '這就像機場安檢動線一樣，每個關卡都有清楚分工與核對規則，才能讓整個流程既安全又順暢。',
-  };
+  // No topical match: a generic filler analogy is worse than none.
+  return null;
 }
 
 /**
@@ -874,14 +871,33 @@ export function buildContextualEverydayMetaphor(params: {
  * 1) Technical term / mechanism explanation FIRST
  * 2) Common day-to-day metaphor SECOND
  */
+const LEGACY_GENERIC_METAPHOR_SENTENCE =
+  '這就像機場安檢動線一樣，每個關卡都有清楚分工與核對規則，才能讓整個流程既安全又順暢。';
+
+function normalizeSpokenSentence(sentence: string): string {
+  return sentence.trim().replace(/\s+/g, ' ');
+}
+
+function spokenSentences(script: string): string[] {
+  return script.split(/(?<=[。！？!?.])\s*/).map(normalizeSpokenSentence).filter(Boolean);
+}
+
 export function ensureTechnicalThenMetaphorScript(params: {
   script: string;
   title: string;
   template: VisualTemplate;
   keyPoints?: string[];
   language?: ContentLanguage;
-}): { script: string; added: boolean; presetHint?: MetaphorPresetId } {
-  const trimmed = (params.script || '').trim();
+  usedMetaphorSentences?: Set<string>;
+}): {
+  script: string;
+  added: boolean;
+  changed: boolean;
+  presetHint?: MetaphorPresetId;
+  metaphorSentence?: string;
+} {
+  let trimmed = (params.script || '').replaceAll(LEGACY_GENERIC_METAPHOR_SENTENCE, '').trim();
+  const removedLegacyMetaphor = trimmed !== (params.script || '').trim();
   if (
     !trimmed ||
     params.template === 'pptx-slide' ||
@@ -890,19 +906,46 @@ export function ensureTechnicalThenMetaphorScript(params: {
     params.template === 'golden-quote' ||
     params.template === 'summary-takeaways'
   ) {
-    return { script: trimmed, added: false };
+    return { script: trimmed, added: false, changed: removedLegacyMetaphor };
   }
+
+  const usedMetaphorSentences = params.usedMetaphorSentences;
+  const sentences = spokenSentences(trimmed);
+  const uniqueSentences = sentences.filter((sentence) => {
+    if (!EVERYDAY_METAPHOR_CUE_RE.test(sentence)) return true;
+    return !usedMetaphorSentences?.has(normalizeSpokenSentence(sentence));
+  });
+  const removedDuplicateMetaphor = uniqueSentences.length !== sentences.length;
+  if (removedDuplicateMetaphor) trimmed = uniqueSentences.join(' ').trim();
 
   if (hasEverydayMetaphor(trimmed)) {
-    return { script: trimmed, added: false };
+    for (const sentence of spokenSentences(trimmed)) {
+      if (EVERYDAY_METAPHOR_CUE_RE.test(sentence)) {
+        usedMetaphorSentences?.add(normalizeSpokenSentence(sentence));
+      }
+    }
+    return {
+      script: trimmed,
+      added: false,
+      changed: removedLegacyMetaphor || removedDuplicateMetaphor,
+    };
   }
 
-  const { metaphorSentence, presetHint } = buildContextualEverydayMetaphor({
+  const metaphor = buildContextualEverydayMetaphor({
     title: params.title,
     script: trimmed,
     keyPoints: params.keyPoints,
     language: params.language,
   });
+  if (!metaphor || usedMetaphorSentences?.has(normalizeSpokenSentence(metaphor.metaphorSentence))) {
+    return {
+      script: trimmed,
+      added: false,
+      changed: removedLegacyMetaphor || removedDuplicateMetaphor,
+    };
+  }
+  const { metaphorSentence, presetHint } = metaphor;
+  usedMetaphorSentences?.add(normalizeSpokenSentence(metaphorSentence));
 
   const endsWithPunctuation = /[。！？!?.]$/.test(trimmed);
   const sep = params.language === 'en-US'
@@ -912,7 +955,9 @@ export function ensureTechnicalThenMetaphorScript(params: {
   return {
     script: `${trimmed}${sep}${metaphorSentence}`,
     added: true,
+    changed: true,
     presetHint,
+    metaphorSentence,
   };
 }
 

@@ -33,6 +33,7 @@ import {
 import { DomainChoice, isTechDomain } from '../utils/domainInference';
 import { DEFAULT_GNAI_CONFIG, LLM_PROVIDER_PRESETS, loadStoredLlmConfig, saveStoredLlmConfig } from '../utils/llmConfigStorage';
 import { loadTtsSettings } from '../utils/ttsSettingsStorage';
+import { loadSeriesTemplate } from '../utils/seriesTemplates';
 import { listVoiceProfiles, toCustomVoice } from '../utils/voiceProfiles';
 import {
   getVideoTheme,
@@ -42,6 +43,7 @@ import {
   type VideoThemeChoice,
 } from '../utils/videoThemes';
 import { useDialogFocus } from '../hooks/useDialogFocus';
+import { LlmModelSelect } from './LlmModelSelect';
 
 interface SourceWizardModalProps {
   isOpen: boolean;
@@ -143,6 +145,7 @@ export const SourceWizardModal: React.FC<SourceWizardModalProps> = ({
   const [autoOnlineImages, setAutoOnlineImages] = useState(true);
   const [durationSeconds, setDurationSeconds] = useState<number>(300);
   const [videoTheme, setVideoTheme] = useState<VideoThemeChoice>('amber-explainer');
+  const [availableSeriesTemplate] = useState(() => loadSeriesTemplate());
   const [researchText, setResearchText] = useState('');
   const [brief, setBrief] = useState<TrainingBrief>({
     audience: 'Professionals',
@@ -623,6 +626,10 @@ export const SourceWizardModal: React.FC<SourceWizardModalProps> = ({
       sourceFileName: preparedSource.sourceFileName,
       rawSourceText: preparedSource.rawText,
       researchSources,
+      productionReview: {
+        brief: { status: 'approved', reviewedAt: new Date().toISOString() },
+        final: { status: 'pending' },
+      },
       videoTheme: isVideoThemeId(finalPlan.videoTheme)
         ? finalPlan.videoTheme
         : videoTheme === 'auto'
@@ -806,6 +813,30 @@ export const SourceWizardModal: React.FC<SourceWizardModalProps> = ({
 
           {pipelineStage === 0 ? (
             <div className="space-y-5">
+          {availableSeriesTemplate && (
+            <div className="flex items-center justify-between gap-3 p-3 rounded-lg border border-emerald-500/25 bg-emerald-500/8">
+              <div className="min-w-0">
+                <div className="text-xs font-bold text-emerald-200">沿用成功公式</div>
+                <div className="text-[11px] text-slate-400 truncate mt-0.5">{availableSeriesTemplate.name} · {availableSeriesTemplate.videoTheme || '原主題'} · {Math.round(availableSeriesTemplate.targetDurationSeconds / 60)} 分鐘</div>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setDomainChoice(availableSeriesTemplate.domain);
+                  setLanguage(availableSeriesTemplate.language || DEFAULT_CONTENT_LANGUAGE);
+                  setOdmMode(Boolean(availableSeriesTemplate.odmMode));
+                  setScene3dMode(availableSeriesTemplate.scene3dMode || 'procedural');
+                  setDurationSeconds(availableSeriesTemplate.targetDurationSeconds);
+                  setVideoTheme(availableSeriesTemplate.videoTheme || 'auto');
+                  setTtsProvider(availableSeriesTemplate.ttsConfig.defaultProvider);
+                  setCreateTtsOnFirstRun(false);
+                }}
+                className="px-3 py-1.5 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-xs font-bold shrink-0"
+              >
+                套用系列模板
+              </button>
+            </div>
+          )}
           {/* Step 1: Creation Mode */}
           <div>
             <label className="block text-xs font-semibold uppercase tracking-wider text-slate-400 mb-2">
@@ -1493,13 +1524,13 @@ export const SourceWizardModal: React.FC<SourceWizardModalProps> = ({
                       </div>
                       <div>
                         <label htmlFor="wizard-llm-model" className="block text-[10px] text-slate-400 mb-1">Model</label>
-                        <input
+                        <LlmModelSelect
                           id="wizard-llm-model"
-                          type="text"
                           value={llmConfig.model}
-                          onChange={(e) => updateLlmConfig({ model: e.target.value })}
-                          placeholder="模型識別碼"
-                          className="w-full px-2.5 py-1.5 rounded bg-slate-950 border border-slate-700 text-xs text-white"
+                          onChange={(model, baseUrl) => updateLlmConfig({
+                            model,
+                            ...(baseUrl ? { baseUrl } : {}),
+                          })}
                         />
                       </div>
                     </div>
@@ -1777,6 +1808,28 @@ export const SourceWizardModal: React.FC<SourceWizardModalProps> = ({
                           onChange={(e) => updateDraftScene(idx, { script: e.target.value })}
                           className="w-full px-3 py-2 rounded-lg bg-slate-950 border border-slate-700 text-xs text-white leading-relaxed"
                         />
+                        {scene3dMode === 'blender-models' && scene.diagramData?.modelScene && (
+                          <div className="rounded-lg border border-cyan-500/20 bg-cyan-500/5 p-2.5 space-y-2">
+                            <div className="flex flex-wrap items-center justify-between gap-2 text-[10px]">
+                              <span className="font-bold text-cyan-200">3D DIRECTOR</span>
+                              <span className="text-slate-400">
+                                {(scene.diagramData.modelScene.objects || []).length || (scene.diagramData.modelScene.labels || []).length} objects
+                                {' • '}{scene.diagramData.modelScene.environment || 'dark-studio'}
+                                {' • '}{scene.diagramData.modelScene.lighting || 'technical'}
+                              </span>
+                            </div>
+                            <div className="grid gap-1.5">
+                              {(scene.diagramData.modelScene.shots || []).map((shot: any, shotIndex: number) => (
+                                <div key={`${shot.camera}-${shotIndex}`} className="flex items-start gap-2 text-[10px] text-slate-300">
+                                  <span className="shrink-0 rounded border border-slate-700 px-1.5 py-0.5 font-mono text-cyan-300">
+                                    {shot.durationSeconds}s · {shot.camera}
+                                  </span>
+                                  <span>{shot.action}</span>
+                                </div>
+                              ))}
+                            </div>
+                          </div>
+                        )}
                       </section>
                     ))}
                   </div>

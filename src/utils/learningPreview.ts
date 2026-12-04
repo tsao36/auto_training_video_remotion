@@ -17,13 +17,13 @@ interface LearningPreviewScene {
 }
 
 export function claimsThreeLearningItems(text: string): boolean {
-  return /(?:學到|学到|學習|学习)(?:了)?\s*(?:三|3)\s*件事/.test(text) ||
+  return /(?:學到|学到|學會|学会|學|学|學習|学习)(?:了)?\s*(?:三|3)\s*件事/.test(text) ||
     /\b(?:you(?:(?:'|’)ll| will) learn|learn)\s+(?:three|3)\s+things\b/i.test(text);
 }
 
 export function isLearningPreviewScene(scene: { title?: string; script?: string }): boolean {
   return claimsThreeLearningItems(scene.script || '') ||
-    /(?:學到|学到|學習|学习).*三|learning preview|three things/i.test(scene.title || '');
+    /(?:學到|学到|學習|学习).*三|本(?:課|集).{0,8}(?:三|3)\s*件事|learning preview|three things/i.test(scene.title || '');
 }
 
 export function hasThreeOrderedLearningItems(text: string, language?: ContentLanguage): boolean {
@@ -144,7 +144,7 @@ function removeExistingLearningPreview(script: string, language?: ContentLanguag
   const trimmed = script.trim();
   const prefix = language === 'en-US'
     ? /in this video,\s*you(?:(?:'|’)ll| will) learn (?:three|3) things\s*:/i
-    : /(?:這部影片|这部影片)你(?:將|将|會|会)?(?:學到|学到)(?:三|3)件事[：:]/;
+    : /(?:這部影片|这部影片)你(?:將|将|會|会)?(?:學到|学到|學會|学会|學|学)(?:了)?(?:三|3)件事[：:]/;
   const match = prefix.exec(trimmed);
   if (!match) return trimmed;
 
@@ -162,12 +162,17 @@ function removeExistingLearningPreview(script: string, language?: ContentLanguag
   const thirdBoundary = thirdSentenceEnd >= 0
     ? thirdMatch!.index + thirdSentenceEnd + 1
     : Number.POSITIVE_INFINITY;
-  const previewEnd = hookIndex >= 0
-    ? Math.min(hookIndex, thirdBoundary)
-    : Number.isFinite(thirdBoundary)
-      ? thirdBoundary
-      : remainder.length;
-  const end = start + match[0].length + previewEnd;
+  const firstSentenceEnd = remainder.search(/[。！？.!?]/);
+  const firstSentenceBoundary = firstSentenceEnd >= 0
+    ? firstSentenceEnd + 1
+    : Number.POSITIVE_INFINITY;
+  const previewEnd = Math.min(
+    hookIndex >= 0 ? hookIndex : Number.POSITIVE_INFINITY,
+    thirdBoundary,
+    firstSentenceBoundary,
+  );
+  const boundedPreviewEnd = Number.isFinite(previewEnd) ? previewEnd : remainder.length;
+  const end = start + match[0].length + boundedPreviewEnd;
   return `${trimmed.slice(0, start)} ${trimmed.slice(end)}`
     .replace(/\s+/g, ' ')
     .replace(/^[\s，,；;。.!?！？]+/, '')

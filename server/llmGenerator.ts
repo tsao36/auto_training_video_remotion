@@ -1,3 +1,4 @@
+import fs from 'node:fs';
 import https from 'node:https';
 import {
   ContentLanguage,
@@ -10,6 +11,8 @@ import {
   RemotionEffect,
   RemotionPrimitive,
   Scene3dMode,
+  Scene3dObjectKind,
+  Scene3dSpec,
   SceneDiagramData,
   SceneSpec,
   TechDomain,
@@ -38,6 +41,7 @@ import {
   SVG_MOTION_SHAPES,
 } from '../src/utils/metaphorInference';
 import { getAiElementPrompt, isAiSelectableSceneElement } from '../src/remotion/element-registry';
+import { CHAT_MODEL_IDS, getGnaiModelBaseUrl } from '../src/utils/llmModelCatalog';
 import {
   isFullViewportPrimitive,
   isStructuredDiagramTemplate,
@@ -85,6 +89,7 @@ export interface RegenerateSceneParams {
   customPrompt?: string;
   language?: ContentLanguage;
   odmMode?: boolean;
+  scene3dMode?: Scene3dMode;
   llmConfig?: Partial<LlmConfig>;
   /**
    * The rest of the project's scenes (everything except `scene`), used only to rebuild the
@@ -171,9 +176,21 @@ const AI_AUTO_TEMPLATES = new Set<VisualTemplate>([
 export type LlmTaskTier = 'planning' | 'fast';
 
 const DEFAULT_GNAI_URL = 'https://gnai.intel.com/api/providers/openai/v1';
+const SYSTEMONE_DECISION_URL = 'https://gnai.intel.com/api/providers/typesafe/v1/systemone';
 const DEFAULT_PLANNING_MODEL = 'claude-opus-5-5';
 const DEFAULT_FAST_MODEL = 'gpt-5-mini';
 const DEFAULT_GNAI_MODEL = DEFAULT_FAST_MODEL;
+const DEFAULT_DECISION_MODEL = 'microsoft-decision-1.1';
+
+type LlmStage =
+  | 'snapshot-visual-qa'
+  | 'pptx-script-planning'
+  | 'regional-terminology-review'
+  | 'domain-classification'
+  | 'multi-scene-planning'
+  | 'scene-script-regeneration'
+  | 'scene-visual-regeneration'
+  | 'metaphor-review';
 
 function sanitizeApiKey(raw?: string): string {
   if (!raw) return '';
@@ -857,20 +874,31 @@ export function ensureCourseStructure(
   return structured;
 }
 
+const LLM_REQUEST_TIMEOUT_MS = Math.max(10_000, Number(process.env.LLM_REQUEST_TIMEOUT_MS) || 180_000);
+const LLM_PLANNING_TIMEOUT_MS = Math.max(
+  LLM_REQUEST_TIMEOUT_MS,
+  Number(process.env.LLM_PLANNING_TIMEOUT_MS) || 600_000
+);
+
 async function postJsonWithTlsFallback(
   urlStr: string,
   headers: Record<string, string>,
-  body: string
+  body: string,
+  timeoutMs = LLM_REQUEST_TIMEOUT_MS
 ): Promise<{ status: number; ok: boolean; text: string }> {
   try {
     const resp = await fetch(urlStr, {
       method: 'POST',
       headers,
       body,
+      signal: AbortSignal.timeout(timeoutMs),
     });
     const text = await resp.text();
     return { status: resp.status, ok: resp.ok, text };
   } catch (err) {
+    if ((err as Error).name === 'TimeoutError' || (err as Error).name === 'AbortError') {
+      throw new Error(`LLM request timed out after ${timeoutMs} ms.`);
+    }
     const cause = (err as { cause?: { code?: string; message?: string } })?.cause;
     const code = cause?.code || '';
     const isTlsChainError =
@@ -906,6 +934,9 @@ async function postJsonWithTlsFallback(
             });
           }
         );
+        req.setTimeout(timeoutMs, () => {
+          req.destroy(new Error(`LLM request timed out after ${timeoutMs} ms.`));
+        });
         req.on('error', reject);
         req.write(body);
         req.end();
@@ -917,10 +948,16 @@ async function postJsonWithTlsFallback(
   }
 }
 
+type ChatMessageContent = string | Array<
+  | { type: 'text'; text: string }
+  | { type: 'image_url'; image_url: { url: string } }
+>;
+
 async function callChatCompletionJson(
   cfg: LlmConfig,
   systemPrompt: string,
-  userPrompt: string
+  userPrompt: ChatMessageContent,
+  timeoutMs = LLM_REQUEST_TIMEOUT_MS
 ): Promise<unknown> {
   const headers: Record<string, string> = {
     'Content-Type': 'application/json',
@@ -945,7 +982,12 @@ async function callChatCompletionJson(
 
   const urlStr = `${cfg.baseUrl}/chat/completions`;
   let activeModel = cfg.model;
-  let resp = await postJsonWithTlsFallback(urlStr, headers, buildBody(activeModel, true, !isFixedTempModel));
+  let resp = await postJsonWithTlsFallback(
+    urlStr,
+    headers,
+    buildBody(activeModel, true, !isFixedTempModel),
+    timeoutMs
+  );
 
   if (
     cfg.provider === 'intel-gnai' &&
@@ -957,12 +999,22 @@ async function callChatCompletionJson(
       `[LLM] Model "${activeModel}" unavailable on ${cfg.baseUrl} (HTTP ${resp.status}); retrying with default "${DEFAULT_GNAI_MODEL}".`
     );
     activeModel = DEFAULT_GNAI_MODEL;
-    resp = await postJsonWithTlsFallback(urlStr, headers, buildBody(activeModel, true, false));
+    resp = await postJsonWithTlsFallback(
+      urlStr,
+      headers,
+      buildBody(activeModel, true, false),
+      timeoutMs
+    );
   }
 
   if (resp.status === 400) {
     // Retry without response_format / temperature in case provider or model restricts them
-    resp = await postJsonWithTlsFallback(urlStr, headers, buildBody(activeModel, false, false));
+    resp = await postJsonWithTlsFallback(
+      urlStr,
+      headers,
+      buildBody(activeModel, false, false),
+      timeoutMs
+    );
   }
 
   if (!resp.ok) {
@@ -982,6 +1034,181 @@ async function callChatCompletionJson(
     throw new Error('LLM returned empty response');
   }
   return extractJsonObject(content);
+}
+
+const stageModelCache = new Map<string, string>();
+
+function getStageCandidateModels(cfg: LlmConfig): string[] {
+  const configured = [
+    cfg.model,
+    process.env.GNAI_PLANNING_MODEL,
+    process.env.LLM_PLANNING_MODEL,
+    process.env.GNAI_FAST_MODEL,
+    process.env.LLM_FAST_MODEL,
+    process.env.GNAI_MODEL,
+    process.env.LLM_MODEL,
+  ].filter((model): model is string => Boolean(model?.trim())).map((model) => model.trim());
+  return Array.from(new Set([
+    ...configured,
+    ...CHAT_MODEL_IDS.filter((model) => model !== 'microsoft-decision-1.1'),
+  ]));
+}
+
+export async function selectLlmModelForStage(
+  stage: LlmStage,
+  cfg: LlmConfig,
+  taskSummary: string
+): Promise<string> {
+  if (
+    cfg.provider !== 'intel-gnai' ||
+    process.env.LLM_MODEL_ROUTING_ENABLED === 'false' ||
+    (!cfg.apiKey && !isLocalLlmEndpoint(cfg.baseUrl))
+  ) {
+    return cfg.model;
+  }
+
+  const candidates = getStageCandidateModels(cfg);
+  if (candidates.length <= 1) return cfg.model;
+  const cacheKey = `${stage}:${candidates.join('|')}`;
+  const cached = stageModelCache.get(cacheKey);
+  if (cached) return cached;
+
+  const decisionModel = process.env.GNAI_DECISION_MODEL?.trim() ||
+    process.env.LLM_DECISION_MODEL?.trim() ||
+    DEFAULT_DECISION_MODEL;
+
+  try {
+    const decisionKeys = new Map<string, string>(
+      candidates.map((model, index) => [`model-${index + 1}`, model])
+    );
+    const response = await postJsonWithTlsFallback(
+      process.env.GNAI_DECISION_URL?.trim() || SYSTEMONE_DECISION_URL,
+      {
+        'Content-Type': 'application/json',
+        ...(cfg.apiKey ? { Authorization: `Bearer ${cfg.apiKey}` } : {}),
+      },
+      JSON.stringify({
+        model: decisionModel,
+        state: {
+          stage,
+          taskSummary: taskSummary.slice(0, 2400),
+          fallbackModel: cfg.model,
+        },
+        questions: {
+          model: {
+            type: 'choice',
+            instructions: 'Choose the one model that best fits this stage. Prefer structured JSON reliability and task quality; use the fallback model when no candidate has a clear advantage.',
+            criteria: Object.fromEntries(
+              Array.from(decisionKeys, ([key, model]) => [
+                key,
+                { description: `${model}${model === cfg.model ? ', the configured fallback model' : ''}.` },
+              ])
+            ),
+          },
+        },
+      }),
+      LLM_REQUEST_TIMEOUT_MS
+    );
+    if (!response.ok) {
+      throw new Error(`SystemOne HTTP ${response.status}: ${response.text.slice(0, 200)}`);
+    }
+    const decision = JSON.parse(response.text) as {
+      answers?: { model?: { choice?: string; confidence?: number } };
+    };
+    const choice = decision.answers?.model?.choice || '';
+    const selected = decisionKeys.get(choice);
+    if (!selected) {
+      throw new Error(`decision model returned unsupported choice ${choice || '(empty)'}`);
+    }
+    stageModelCache.set(cacheKey, selected);
+    console.info(`[LLM router] ${stage}: ${selected} via ${decisionModel}`);
+    return selected;
+  } catch (error) {
+    console.warn(`[LLM router] ${stage} failed; using fallback ${cfg.model}:`, error);
+    return cfg.model;
+  }
+}
+
+async function callChatCompletionJsonForStage(
+  stage: LlmStage,
+  cfg: LlmConfig,
+  systemPrompt: string,
+  userPrompt: ChatMessageContent,
+  timeoutMs = LLM_REQUEST_TIMEOUT_MS
+): Promise<unknown> {
+  const selectedModel = await selectLlmModelForStage(
+    stage,
+    cfg,
+    typeof userPrompt === 'string' ? `${systemPrompt}\n${userPrompt}` : systemPrompt
+  );
+  const routedCfg: LlmConfig = {
+    ...cfg,
+    model: selectedModel,
+    baseUrl: getGnaiModelBaseUrl(selectedModel, cfg.baseUrl),
+  };
+  cfg.model = selectedModel;
+  cfg.baseUrl = routedCfg.baseUrl;
+  return callChatCompletionJson(routedCfg, systemPrompt, userPrompt, timeoutMs);
+}
+
+export interface SceneSnapshotAiVerdict {
+  passed: boolean;
+  score: number;
+  summary: string;
+  mismatches: string[];
+  model: string;
+}
+
+export async function compareSceneSnapshotWithLlm(params: {
+  imagePath: string;
+  visualDescription: string;
+  sceneTitle: string;
+  sceneScript: string;
+  llmConfig?: Partial<LlmConfig>;
+}): Promise<SceneSnapshotAiVerdict> {
+  const cfg = resolveLlmConfig(params.llmConfig, 'fast');
+  if (!cfg.apiKey && !isLocalLlmEndpoint(cfg.baseUrl)) {
+    throw new Error('尚未設定可分析場景快照的 LLM API key。');
+  }
+
+  const image = fs.readFileSync(params.imagePath);
+  const mimeType = /\.png$/i.test(params.imagePath) ? 'image/png' : 'image/jpeg';
+  const result = await callChatCompletionJsonForStage(
+    'snapshot-visual-qa',
+    cfg,
+    `You are a strict visual QA reviewer for a rendered training video. Compare the attached actual frame with the required scene description. Judge only what is visible in this frame. Return JSON with: passed (boolean), score (integer 0-100), summary (concise Traditional Chinese), mismatches (array of concise Traditional Chinese differences). Pass only when the required subject, content, spatial relationship, and important visual state are visibly present. Do not infer success from narration or text that is not actually visible.`,
+    [
+      {
+        type: 'text',
+        text: [
+          `Scene title: ${params.sceneTitle}`,
+          `Required 畫面對應: ${params.visualDescription}`,
+          `Narration context: ${params.sceneScript}`,
+          'Return JSON only.',
+        ].join('\n'),
+      },
+      {
+        type: 'image_url',
+        image_url: { url: `data:${mimeType};base64,${image.toString('base64')}` },
+      },
+    ]
+  ) as Record<string, unknown>;
+
+  const score = Math.max(0, Math.min(100, Math.round(Number(result.score) || 0)));
+  const mismatches = Array.isArray(result.mismatches)
+    ? result.mismatches.filter((item): item is string => typeof item === 'string').slice(0, 8)
+    : [];
+  return {
+    passed: result.passed === true && score >= 70,
+    score,
+    summary: typeof result.summary === 'string' && result.summary.trim()
+      ? result.summary.trim()
+      : score >= 70
+        ? 'AI 比對通過：快照符合畫面對應。'
+        : 'AI 比對未通過：快照與畫面對應不一致。',
+    mismatches,
+    model: cfg.model,
+  };
 }
 
 function buildSmartFallbackDiagram(
@@ -1505,6 +1732,7 @@ function toSceneSpecs(
   const previousTemplates: VisualTemplate[] = [];
   const previousEffects: RemotionEffect[] = [];
   const usedMetaphorPresets = new Set<MetaphorPresetId>();
+  const usedMetaphorSentences = new Set<string>();
 
   return payload.scenes.map((raw, idx) => {
     const clampedTemplate = clampTemplate(raw.template, idx, total);
@@ -1520,6 +1748,7 @@ function toSceneSpecs(
           template: clampedTemplate,
           keyPoints,
           language,
+          usedMetaphorSentences,
         });
     // Never truncate authored teaching content after validation. Long-form inputs are split
     // before this point, and duration normalization adjusts pacing without deleting meaning.
@@ -1640,6 +1869,170 @@ function toSceneSpecs(
   });
 }
 
+const SEMANTIC_3D_PATTERNS: Array<{ kind: Scene3dObjectKind; label: string; pattern: RegExp }> = [
+  { kind: 'router', label: 'Wi-Fi access point', pattern: /\b(?:access point|ap|router)\b|路由器|基地台/i },
+  { kind: 'laptop', label: 'Laptop / PC', pattern: /\b(?:laptop|pc|client)\b|筆電|電腦/i },
+  { kind: 'transmitter', label: 'Signal transmitter', pattern: /發射器|發送器|transmitter/i },
+  { kind: 'receiver', label: 'Signal receiver', pattern: /接收器|receiver/i },
+  { kind: 'room', label: 'Room', pattern: /房間|空間|room/i },
+  { kind: 'wall', label: 'Wall', pattern: /牆面|牆|wall/i },
+  { kind: 'person', label: 'Little Detective', pattern: /小偵探|偵探|小人|小朋友|朋友|人員|detective|person|people/i },
+  { kind: 'signal', label: 'Wi-Fi signal', pattern: /訊號|信號|回聲|脈衝|彈力球|signal|echo|pulse/i },
+  { kind: 'toy-car', label: 'Toy Car', pattern: /玩具車|小車|toy car/i },
+  { kind: 'windmill', label: 'Windmill', pattern: /小風車|風車|windmill|pinwheel/i },
+  { kind: 'magnifying-glass', label: 'Magnifying Glass', pattern: /放大鏡|magnifying glass/i },
+  { kind: 'door', label: 'Door', pattern: /門口|大門|door/i },
+  { kind: 'light', label: 'Light / Lamp', pattern: /小夜燈|床邊燈|燈泡|智慧燈|\b燈\b|lamp|light bulb/i },
+  { kind: 'lock', label: 'Privacy Lock', pattern: /鎖|隱私|privacy|protected|lock/i },
+  { kind: 'bed', label: 'Bed', pattern: /床邊|床|bed/i },
+  { kind: 'pet', label: 'Pet', pattern: /毛小孩|寵物|pet|走失/i },
+  { kind: 'checkmark', label: 'Check Mark', pattern: /勾選|核對|checklist|tick/i },
+  { kind: 'arrow-path', label: 'Path / Arrow', pattern: /箭頭|路徑|動線|流程|path|arrow/i },
+  { kind: 'switch', label: 'Switch', pattern: /開關|按鍵|switch|toggle/i },
+  { kind: 'device', label: 'Wi-Fi Device', pattern: /裝置|設備|device|感測器/i },
+  { kind: 'question-box', label: 'Question Box', pattern: /問號|問題|question/i },
+  { kind: 'face', label: 'Smile / Face', pattern: /笑臉|表情|face/i },
+  { kind: 'heart', label: 'Heart / Care', pattern: /愛心|守護|care|heart/i },
+  { kind: 'disc', label: 'KPI Disc', pattern: /圓盤|disc|KPI|指標/i },
+  { kind: 'ball', label: 'Toy Ball', pattern: /玩具球|小球|球體|ball/i },
+  { kind: 'plant', label: 'Plant', pattern: /植物|花草|plant/i },
+  { kind: 'obstacle', label: 'Obstacle', pattern: /障礙物|雜物|玩具堆|冰箱|obstacle|clutter|refrigerator/i },
+  { kind: 'packet', label: 'Data packet', pattern: /封包|資料包|packet|data frame/i },
+];
+
+function inferSemantic3dObjects(scene: SceneSpec): Array<{
+  id: string;
+  label: string;
+  kind: Scene3dObjectKind;
+}> {
+  const source = scene.visualDescription?.trim() || [scene.script, scene.title, ...scene.keyPoints].filter(Boolean).join(' ');
+  const matches = SEMANTIC_3D_PATTERNS.filter(({ pattern }) => pattern.test(source));
+  return matches.slice(0, 4).map(({ kind, label }, index) => ({
+    id: `${kind}-${index + 1}`,
+    label,
+    kind,
+  }));
+}
+
+export function ensure3dDirectorPlan(
+  scenes: SceneSpec[],
+  mode: Scene3dMode | undefined
+): SceneSpec[] {
+  if (mode !== 'blender-models') return scenes;
+
+  return scenes.map((scene) => {
+    const raw = scene.diagramData?.modelScene;
+    const labels = (raw?.labels?.length ? raw.labels : scene.keyPoints.length ? scene.keyPoints : [scene.title])
+      .filter((label) => typeof label === 'string' && label.trim())
+      .slice(0, 4);
+    const semanticObjects = inferSemantic3dObjects(scene);
+    const count = Math.max(2, Math.min(4, semanticObjects.length || labels.length));
+    const vector3 = (value: unknown, fallback: [number, number, number]): [number, number, number] =>
+      Array.isArray(value) && value.length === 3 && value.every((item) => typeof item === 'number' && Number.isFinite(item))
+        ? [value[0], value[1], value[2]]
+        : fallback;
+    const validShapes = new Set(['box', 'sphere', 'icosahedron', 'cylinder']);
+    const validKinds = new Set<string>(SEMANTIC_3D_PATTERNS.map(({ kind }) => kind).concat('generic'));
+    const validObjects = raw?.objects?.filter((object) =>
+      object && typeof object.id === 'string' && typeof object.label === 'string'
+      && validKinds.has(object.kind ?? '') && validShapes.has(object.shape)
+      && Array.isArray(object.startPosition) && Array.isArray(object.endPosition)
+    ) ?? [];
+    const directedObjects = scene.visualDescription?.trim() && semanticObjects.length
+      ? validObjects.filter((object) => semanticObjects.some(({ kind }) => kind === object.kind))
+      : validObjects;
+    const authoredKinds = new Set(directedObjects.map((object) => object.kind));
+    const hasCompleteAuthoredSemantics = semanticObjects.length > 0
+      && semanticObjects.every((object) => authoredKinds.has(object.kind));
+    const objects = validObjects.length && (semanticObjects.length === 0 || hasCompleteAuthoredSemantics)
+      ? directedObjects.map((object, index) => ({
+          id: object.id || `object-${index + 1}`,
+          label: object.label || labels[index] || `Object ${index + 1}`,
+          kind: object.kind,
+          shape: object.shape,
+          startPosition: vector3(object.startPosition, [-1.5 + index, -0.1, 0]),
+          endPosition: vector3(object.endPosition, [-1.2 + index, 0.1, 0]),
+          startRotation: object.startRotation ? vector3(object.startRotation, [0, index * 0.4, 0]) : undefined,
+          endRotation: object.endRotation ? vector3(object.endRotation, [0, index * 0.4 + 0.6, 0]) : undefined,
+          targetSize: Number.isFinite(object.targetSize) ? Math.max(0.25, Math.min(2.5, object.targetSize!)) : 0.9,
+        }))
+      : (semanticObjects.length ? semanticObjects : labels.slice(0, count).map((label) => ({
+          id: label,
+          label,
+          kind: 'generic' as Scene3dObjectKind,
+        }))).map((object, index) => {
+          const startX = -1.8 + index * (3.6 / Math.max(1, count - 1));
+          const endX = -1.5 + index * (3 / Math.max(1, count - 1));
+          return {
+            id: object.id,
+            label: object.label,
+            kind: object.kind,
+            shape: object.kind === 'signal' ? 'sphere' as const : 'box' as const,
+            startPosition: [startX, -0.15, index % 2 === 0 ? 0.2 : -0.35] as [number, number, number],
+            endPosition: [endX, 0.05, index % 2 === 0 ? 0 : -0.15] as [number, number, number],
+            targetSize: 0.82 + (index % 2) * 0.18,
+          };
+        });
+    const validCameras = new Set(['wide', 'medium', 'close-up', 'top', 'orbit']);
+    const validShots = raw?.shots?.filter((shot) =>
+      shot && Number.isFinite(shot.durationSeconds) && shot.durationSeconds > 0
+      && validCameras.has(shot.camera) && typeof shot.action === 'string'
+    ).map((shot) => ({
+      durationSeconds: shot.durationSeconds,
+      camera: shot.camera,
+      action: shot.action,
+      focus: shot.focus,
+      cameraFrom: shot.cameraFrom ? vector3(shot.cameraFrom, [-0.5, 2.3, 7.4]) : undefined,
+      cameraTo: shot.cameraTo ? vector3(shot.cameraTo, [0.5, 2.3, 7.4]) : undefined,
+      lookAt: shot.lookAt ? vector3(shot.lookAt, [0.45, 0.05, 0]) : undefined,
+    })) ?? [];
+    const shotCount = Math.min(3, Math.max(2, Math.ceil(scene.durationSeconds / 4)));
+    const shotDuration = scene.durationSeconds / shotCount;
+    const cameraCycle = ['wide', 'medium', 'close-up'] as const;
+    const shots = validShots.length
+      ? validShots
+      : Array.from({ length: shotCount }, (_, index) => ({
+          durationSeconds: shotDuration,
+          camera: cameraCycle[Math.min(index, cameraCycle.length - 1)],
+          action: index === 0
+            ? `Introduce ${labels[0] || scene.title}`
+            : index === shotCount - 1
+            ? `Resolve ${scene.title}`
+            : `Reveal ${labels[index % Math.max(1, labels.length)] || scene.title}`,
+          focus: labels[index % Math.max(1, labels.length)],
+        }));
+    const visualMode = raw?.visualMode
+      ?? (semanticObjects.some(({ kind }) => !['generic', 'signal', 'packet', 'checkmark', 'arrow-path', 'question-box', 'face', 'heart', 'disc', 'ball'].includes(kind))
+        ? 'concrete-3d'
+        : 'abstract-remotion');
+    const modelScene: Scene3dSpec = {
+      preset: raw?.preset ?? (visualMode === 'concrete-3d' && scene.domain === 'wifi' ? 'wifi-ap-pc' : 'abstract-3d'),
+      visualMode,
+      concreteObjects: raw?.concreteObjects ?? (visualMode === 'concrete-3d' ? semanticObjects.map(({ label }) => label) : []),
+      objectRelations: raw?.objectRelations ?? [],
+      abstractOverlays: raw?.abstractOverlays ?? [],
+      remotionElements: raw?.remotionElements ?? (visualMode === 'abstract-remotion' ? ['caption'] : []),
+      assets: raw?.assets,
+      labels,
+      objects,
+      shots,
+      environment: raw?.environment ?? (scene.domain === 'wifi' ? 'engineering-lab' : 'dark-studio'),
+      lighting: raw?.lighting ?? 'technical',
+    };
+
+    return {
+      ...scene,
+      remotionPrimitives: visualMode === 'abstract-remotion'
+        ? resolveScenePrimitives(scene.script, scene.title, scene.index, scene.remotionPrimitives, scene.script, scene.visualDescription, scene.template)
+        : [],
+      diagramData: {
+        ...(scene.diagramData ?? {}),
+        modelScene,
+      },
+    };
+  });
+}
+
 function buildPptxFallbackScript(slide: PptxSlideData): string {
   if (slide.notes && slide.notes.trim().length > 5) {
     return slide.notes.trim();
@@ -1751,7 +2144,13 @@ Target Total Duration: ${targetDuration} seconds
 Slides:
 ${JSON.stringify(slideSummaries, null, 2)}`;
 
-      const raw = (await callChatCompletionJson(cfg, systemPrompt, userPrompt)) as {
+      const raw = (await callChatCompletionJsonForStage(
+        'pptx-script-planning',
+        cfg,
+        systemPrompt,
+        userPrompt,
+        LLM_PLANNING_TIMEOUT_MS
+      )) as {
         title?: string;
         subtitle?: string;
         slides?: { slideNumber: number; script: string; durationSeconds?: number; effect?: RemotionEffect }[];
@@ -1841,6 +2240,7 @@ ${JSON.stringify(slideSummaries, null, 2)}`;
     canCallLlm: canCallLlm && mode === 'llm',
     preservePptxTitles: true,
   });
+  checked.scenes = ensure3dDirectorPlan(checked.scenes, params.scene3dMode);
 
   return {
     title: checked.title,
@@ -1969,7 +2369,8 @@ Return strict JSON:
         })),
       };
 
-      const reviewed = (await callChatCompletionJson(
+      const reviewed = (await callChatCompletionJsonForStage(
+        'regional-terminology-review',
         params.cfg,
         systemPrompt,
         JSON.stringify(reviewPayload)
@@ -2171,20 +2572,28 @@ export async function resolveTrainingDomain(params: {
     };
   }
 
+  const brief = [params.topic, params.rawText || ''].filter(Boolean).join('\n');
   if (params.domain === 'auto') {
-    return {
-      domain: 'debug-logic',
-      domainSource: 'keywords',
-      domainReason: 'AI 自動判斷：不套用領域預設視覺風格，逐場景依主題與腳本選擇 Remotion 元素',
-    };
+    const inferred = inferDomainFromText(brief);
+    return inferred.scores[inferred.domain] > 0
+      ? {
+          domain: inferred.domain,
+          domainSource: 'keywords',
+          domainReason: `${inferred.reason}；AI 自動判斷仍可逐場景調整 3D 視覺`,
+        }
+      : {
+          domain: 'debug-logic',
+          domainSource: 'keywords',
+          domainReason: '主題沒有明確領域關鍵字；使用中性 Debug Logic 與逐場景 3D 規劃',
+        };
   }
 
-  const brief = [params.topic, params.rawText || ''].filter(Boolean).join('\n');
   const cfg = resolveLlmConfig(params.llmConfig);
   const canCallLlm = Boolean(cfg.apiKey || isLocalLlmEndpoint(cfg.baseUrl));
   if (canCallLlm && brief.trim().length >= 2) {
     try {
-      const classified = (await callChatCompletionJson(
+      const classified = (await callChatCompletionJsonForStage(
+        'domain-classification',
         cfg,
         `Classify a technical training topic into exactly one domain.
 Return strict JSON: {"domain":"debug-logic|wifi|bluetooth|rf","reason":"short reason"}.
@@ -2378,12 +2787,43 @@ export async function generateVideoPlanWithLlm(input: GeneratePlanParams): Promi
   const modelModeGuidance = params.scene3dMode === 'blender-models'
     ? `3D MODEL RENDERING MODE (MANDATORY):
 - This project must be rendered as 3D-model scenes instead of Remotion diagram/element scenes.
-- Every scene MUST include diagramData.modelScene. Use preset "wifi-ap-pc" only when the content is specifically an access-point and PC Wi-Fi exchange.
-- For every other topic, use preset "abstract-3d" with 2–4 short scene-specific labels describing the actual objects or concepts. NEVER force an access point or laptop into unrelated content.
-- Optional custom GLB assets may be provided in diagramData.modelScene.assets as {url, label, targetSize, position, rotation}; never invent inaccessible URLs.
-- Set remotionPrimitives to []. Keep the existing template field for metadata, but do not design the scene around that 2D template.
-- Describe the 3D staging in visualDescription: object identities, spatial relationship, motion, camera behavior, and focus point.
+- Every scene MUST include diagramData.modelScene. Classify visualMode from visualDescription, not narration: "concrete-3d" when the viewer must recognize physical objects, their shape, position, relationship, or action; "abstract-remotion" for summaries, captions, lists, comparisons, metrics, timelines, states, or invisible concepts.
+- The project target is at least 80% concrete-3d teaching/application scenes, while abstract title, recap, quote, KPI, checklist, and flow scenes remain abstract-remotion. Do not force physical props into those scenes merely to satisfy the ratio.
+- For concrete-3d, provide 2–4 concreteObjects, objectRelations, 2–4 matching objects, and 1–3 camera shots. Remotion may add only abstractOverlays for invisible signal, state, labels, or captions.
+- For abstract-remotion, keep concreteObjects empty, specify remotionElements such as "caption", "flow", "comparison", "checklist", "timeline", "state", "metric", or "question-box", and keep remotionPrimitives runtime-valid.
+- Use preset "wifi-ap-pc" only for an actual access-point/PC exchange. Other concrete scenes still use concrete semantic kinds rather than falling back to generic cubes or spheres.
+- Act as a technical 3D director. Define 2–4 objects with id, label, kind, shape, startPosition, endPosition, startRotation?, endRotation?, targetSize?. kind MUST be one of: router, laptop, person, wall, room, signal, transmitter, receiver, obstacle, toy-car, windmill, magnifying-glass, door, light, lock, bed, pet, checkmark, arrow-path, switch, device, question-box, face, heart, disc, ball, plant, packet, generic. Prefer semantic kinds named in visualDescription; NEVER invent box/sphere objects when a semantic object is named. Positions are Three.js world coordinates and must fit x=-3..3, y=-0.5..2, z=-2..2.
+- Define 1–3 shots whose durationSeconds sum to the scene duration. Each shot has camera (wide|medium|close-up|top|orbit), action, focus, and optional cameraFrom/cameraTo/lookAt vectors.
+- Choose environment (dark-studio|engineering-lab|signal-space) and lighting (softbox|technical|dramatic) to support the explanation.
+- Optional custom GLB assets may be provided in diagramData.modelScene.assets as {url, label, targetSize, position, rotation, endPosition, endRotation}; never invent inaccessible URLs.
+- The AP/PC pack is the fallback only for Wi-Fi scenes. NEVER force an access point or laptop into unrelated topics.
+- For concrete-3d set remotionPrimitives to []; for abstract-remotion keep the Remotion elements needed to render the information.
+- visualDescription MUST be the authoritative shot plan: scene, concreteObjects, initial/final state, objectRelations, observable cause/effect, camera move, lighting, focus, abstractOverlays, Remotion fallback, and prohibited objects. Do not add objects from narration, title, or keyPoints.
 `
+    : `REMOTION-ONLY DIRECTOR MODE (MANDATORY):
+- Do NOT design 3D geometry, camera shots, model transforms, environments, or diagramData.modelScene. Those fields are not rendered in this project mode.
+- Direct every scene as an intentional motion-graphics composition made only from runtime-verified Remotion elements and the selected diagram template.
+- visualDescription MUST be an actionable UI/motion plan: layout, hierarchy, focal element, entry/exit motion, 2–4 timed beats, accent use, background treatment, safe space for captions, and the observable change that supports the narration.
+- For element-composed scenes, assign each selected primitive a clear role: primary stage, supporting annotation, and optional status/counter. Do not use primitive names as decoration or stack overlapping full-screen elements.
+- Specify what is visible at beat 0, what animates at the key explanation, and what remains on screen at the end. Keep one visual focal point and avoid a generic card grid.
+- Give each scene 1–3 remotionPrimitives selected from the runtime registry. Prefer purpose-built elements over kinetic captions; use a technical UI, diagram, or illustrative composition to carry the explanation.
+- Keep labels short enough for a 1920x1080 frame and reserve readable lower-frame space for captions.
+`;
+  const visualDescriptionSchema = params.scene3dMode === 'blender-models'
+    ? 'authoritative 3D shot plan: named concrete objects, initial/final state, relations, observable cause/effect, camera, overlays, fallback, prohibited objects'
+    : 'authoritative Remotion motion plan: composition, focal hierarchy, element roles, timed beats, entry/exit motion, caption-safe space, and final state';
+  const modelSceneSchema = params.scene3dMode === 'blender-models'
+    ? `,
+        "modelScene": {
+          "preset": "wifi-ap-pc|abstract-3d",
+          "visualMode": "concrete-3d|abstract-remotion",
+          "concreteObjects": ["named physical object IDs"],
+          "objectRelations": ["object A attached_to/moved_to/blocks object B"],
+          "abstractOverlays": ["signal pulse", "state label", "path"],
+          "remotionElements": ["caption|flow|comparison|checklist|timeline|state|metric|question-box"],
+          "objects": [],
+          "shots": []
+        }`
     : '';
 
   const systemPrompt = `You are a senior technical video director and Remotion motion-graphics designer.
@@ -2475,11 +2915,13 @@ Return JSON schema:
       "durationSeconds": number,
       "template": "title-hero|chapter-divider|element-composed|architecture-flow|signal-waveform|protocol-timeline|comparison-matrix|debug-checklist|packet-frame|state-machine|code-log|kpi-metrics|fault-tree|packet-simulator|ofdm-spectrum|beamforming-array|qam-constellation|mlo-multilink|rf-link-budget|summary-takeaways",
       "effect": "signal-pulse|glitch-alert|cascade-reveal|zoom-focus|sweep-scan|packet-traffic",
-      "visualDescription": "string describing what the Remotion graphic + effect shows and why it matches the script",
-      "remotionPrimitives": ["runtime-verified Remotion element IDs from the registry above"],
+      "visualDescription": "${visualDescriptionSchema}",
+      "remotionPrimitives": ["runtime-verified Remotion element IDs from the registry above; required for Remotion compositions"],
       "keyPoints": ["short visual anchor 1", "short visual anchor 2", "short visual anchor 3"],
       "script": "Natural spoken Traditional Chinese narration that explains the concept without reading the graphic verbatim",
-      "diagramData": { ... }
+      "diagramData": {
+        "visualCaption": "short focal label"${modelSceneSchema}
+      }
     }
   ]
 }`;
@@ -2492,7 +2934,13 @@ ${params.brief?.audience ? `Target Audience: ${params.brief.audience}` : ''}
 ${params.brief?.objective ? `Learning Objective: ${params.brief.objective}` : ''}
 ${params.rawText ? `Reference Notes:\n${params.rawText}` : ''}`;
 
-      const rawResult = (await callChatCompletionJson(cfg, systemPrompt, userPrompt)) as LlmPlanPayload;
+      const rawResult = (await callChatCompletionJsonForStage(
+        'multi-scene-planning',
+        cfg,
+        systemPrompt,
+        userPrompt,
+        LLM_PLANNING_TIMEOUT_MS
+      )) as LlmPlanPayload;
       if (rawResult && Array.isArray(rawResult.scenes) && rawResult.scenes.length > 0) {
         rawResult.scenes = enforceChildFriendlyTemplates(rawResult.scenes, childAudience);
         rawResult.scenes = splitOverlongScenesForLongForm(rawResult.scenes, targetDuration);
@@ -2525,6 +2973,7 @@ ${params.rawText ? `Reference Notes:\n${params.rawText}` : ''}`;
           cfg: fastCfg,
           canCallLlm: true,
         });
+        checked.scenes = ensure3dDirectorPlan(checked.scenes, params.scene3dMode);
         const baseNote = `已由 LLM (規劃: ${planningCfg.model} / 校對: ${fastCfg.model}) 自動生成台詞與對應 Remotion 動態圖表`;
         const resolvedTheme = resolveVideoThemeSelection({
           requested: input.videoTheme,
@@ -2585,6 +3034,7 @@ ${params.rawText ? `Reference Notes:\n${params.rawText}` : ''}`;
     cfg,
     canCallLlm: false,
   });
+  checkedFallback.scenes = ensure3dDirectorPlan(checkedFallback.scenes, params.scene3dMode);
   const resolvedFallbackTheme = resolveVideoThemeSelection({
     requested: input.videoTheme,
     topic: params.topic,
@@ -2615,9 +3065,19 @@ export async function regenerateSceneWithLlm(params: RegenerateSceneParams): Pro
   const result = await regenerateSceneCore(params);
   const language = getContentLanguage(params.language || DEFAULT_CONTENT_LANGUAGE);
   const coverPatch = applyCoverIntroductionToPatch(params.scene, result.scenePatch, params.topic, language.value);
+  const rolePatch = applySceneTwoLearningPreviewToPatch(params.scene, coverPatch, params.allScenes, language.value);
+  if (params.scene3dMode !== 'blender-models') {
+    return { ...result, scenePatch: rolePatch };
+  }
+  const directedScene = ensure3dDirectorPlan([{ ...params.scene, ...rolePatch }], params.scene3dMode)[0];
   return {
     ...result,
-    scenePatch: applySceneTwoLearningPreviewToPatch(params.scene, coverPatch, params.allScenes, language.value),
+    scenePatch: {
+      ...rolePatch,
+      remotionPrimitives: [],
+      diagramData: directedScene.diagramData,
+      visualDescription: rolePatch.visualDescription ?? directedScene.visualDescription,
+    },
   };
 }
 
@@ -2736,7 +3196,12 @@ Current Script: ${scene.script}${
             : ''
         }
 Return JSON: { "script": "..." }`;
-        const res = (await callChatCompletionJson(cfg, systemPrompt, userPrompt)) as { script?: string };
+        const res = (await callChatCompletionJsonForStage(
+          'scene-script-regeneration',
+          cfg,
+          systemPrompt,
+          userPrompt
+        )) as { script?: string };
         if (res?.script) {
           const fixedScript = applyDeterministicRegionalFixes(res.script.trim(), language.value).text;
           return {
@@ -2784,9 +3249,25 @@ Return JSON: { "script": "..." }`;
       const regenValidTemplates = childAudience
         ? '["title-hero","element-composed","architecture-flow","protocol-timeline","comparison-matrix","debug-checklist","packet-frame","state-machine","code-log","kpi-metrics","fault-tree","summary-takeaways"] — NEVER use "signal-waveform","ofdm-spectrum","beamforming-array","qam-constellation","mlo-multilink","rf-link-budget" for this audience (raw spectrum/antenna/physics charts are never understandable to a child); use "element-composed" + a kid-scale metaphor instead'
         : '["title-hero","element-composed","architecture-flow","signal-waveform","protocol-timeline","comparison-matrix","debug-checklist","packet-frame","state-machine","code-log","kpi-metrics","fault-tree","packet-simulator","ofdm-spectrum","beamforming-array","qam-constellation","mlo-multilink","rf-link-budget","summary-takeaways"]';
+      const regenModelModeGuidance = params.scene3dMode === 'blender-models'
+        ? `3D DIRECTOR MODE (MANDATORY):
+- Replace the visual plan using diagramData.modelScene for this scene.
+- Set visualMode from visualDescription only: concrete-3d for recognizable physical objects, relationships, positions, or actions; abstract-remotion for summaries, captions, lists, comparisons, metrics, timelines, states, and invisible concepts.
+- For concrete-3d provide concreteObjects, objectRelations, 2–4 scene-specific objects with start/end transforms, abstractOverlays, and 1–3 timed shots.
+- For abstract-remotion keep concreteObjects empty, provide remotionElements, and retain runtime-valid remotionPrimitives.
+- Never add an object from narration, title, or keyPoints when it is absent from visualDescription.
+- Choose an environment and lighting preset. Use AP/PC only for actual Wi-Fi client-to-access-point content.
+- visualDescription must state initial/final state, object relationships, observable cause/effect, camera, overlays, and prohibited objects.
+`
+        : `REMOTION-ONLY DIRECTOR MODE (MANDATORY):
+- Do NOT create 3D geometry, camera shots, transforms, environments, or diagramData.modelScene.
+- Redesign the scene as a polished motion-graphics UI using only runtime-verified Remotion elements and the current diagram template.
+- visualDescription must specify layout, focal hierarchy, each element's role, entry/exit choreography, 2–4 timed beats, accent behavior, caption-safe space, and final state.
+- Choose 1–3 remotionPrimitives. Assign one primary visual stage, one supporting annotation, and at most one status/counter element; avoid full-screen overlaps and generic card grids.
+`;
       const systemPrompt = `You are a Remotion motion-graphics director and technical scriptwriter.
 Return strict JSON updating a single scene.
-${regenOdmGuidance}CRITICAL:
+${regenModelModeGuidance}${regenOdmGuidance}CRITICAL:
 - Write any regenerated narration and visual text in ${language.promptName}. Preserve technical acronyms and identifiers.
 - ${getRegionalTerminologyPromptGuidance(language.value)}
 - MANDATORY TEACHING ORDER: In the spoken "script", ${regenTeachingOrderRule}
@@ -2833,7 +3314,12 @@ ${
     : 'Regenerate both a fresh explanatory script and matching Remotion graphic/effect/diagramData.'
 }`;
 
-      const res = (await callChatCompletionJson(cfg, systemPrompt, userPrompt)) as Partial<LlmScenePayload>;
+      const res = (await callChatCompletionJsonForStage(
+        'scene-visual-regeneration',
+        cfg,
+        systemPrompt,
+        userPrompt
+      )) as Partial<LlmScenePayload>;
       const clampedNextTemplate = clampTemplate(res.template, scene.index, scene.index + 2);
       const rawScript =
         action === 'sync-visual-to-script' ? scene.script : (res.script || scene.script).trim();
@@ -3132,7 +3618,13 @@ Return strict JSON:
 }`;
 
       const userPrompt = `Topic: ${params.topic}\nScenes:\n${JSON.stringify(compactScenes, null, 2)}`;
-      const res = (await callChatCompletionJson(cfg, systemPrompt, userPrompt)) as {
+      const res = (await callChatCompletionJsonForStage(
+        'metaphor-review',
+        cfg,
+        systemPrompt,
+        userPrompt,
+        LLM_PLANNING_TIMEOUT_MS
+      )) as {
         upgrades?: Array<{ index?: number; reason?: string; metaphorScene?: unknown }>;
       };
       if (Array.isArray(res?.upgrades)) {
@@ -3149,6 +3641,7 @@ Return strict JSON:
   }
 
   const upgradedScenes: MetaphorUpgradeRecord[] = [];
+  const usedMetaphorSentences = new Set<string>();
   const nextScenes = params.scenes.map((scene, idx) => {
     if (
       scene.template === 'pptx-slide' ||
@@ -3166,9 +3659,10 @@ Return strict JSON:
       template: scene.template,
       keyPoints: scene.keyPoints,
       language: language.value,
+      usedMetaphorSentences,
     });
     const nextScript = scriptCheck.script;
-    const nextCaptions = scriptCheck.added
+    const nextCaptions = scriptCheck.changed
       ? generateCaptionsFromScript(nextScript, scene.durationSeconds)
       : scene.captions;
 
@@ -3185,13 +3679,15 @@ Return strict JSON:
 
     const candidate = llmSanitized || existing || inferred;
     if (!candidate) {
-      if (scriptCheck.added) {
+      if (scriptCheck.changed) {
         upgradedScenes.push({
           sceneIndex: idx,
           sceneId: scene.id,
           title: scene.title,
           mode: 'custom',
-          reason: '補齊「先解釋技術名詞、再用日常比喻說明」台詞結構（保留原專業圖表）',
+          reason: scriptCheck.added
+            ? '補齊「先解釋技術名詞、再用日常比喻說明」台詞結構（保留原專業圖表）'
+            : '移除重複或通用比喻填充句，並重新對齊字幕時間',
         });
         return {
           ...scene,
@@ -3204,7 +3700,7 @@ Return strict JSON:
 
     const uniqueSpec = ensureUniqueMetaphorSpec(candidate, usedPresets, nextScript, scene.title, scene.keyPoints);
     const changed =
-      scriptCheck.added ||
+      scriptCheck.changed ||
       !existing ||
       existing.mode !== uniqueSpec.mode ||
       existing.preset !== uniqueSpec.preset ||

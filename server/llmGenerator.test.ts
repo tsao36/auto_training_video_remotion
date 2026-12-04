@@ -1,7 +1,13 @@
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { SceneSpec } from '../src/types/training';
+import { isLearningPreviewScene } from '../src/utils/learningPreview';
 import {
+  compareSceneSnapshotWithLlm,
   enforceSemanticTemplateCompatibility,
+  ensure3dDirectorPlan,
   ensureCourseStructure,
   generateVideoPlanWithLlm,
   getEnvLlmStatus,
@@ -12,6 +18,7 @@ import {
   resolveLlmConfig,
   resolveTrainingDomain,
   reviewProjectMetaphorsWithLlm,
+  selectLlmModelForStage,
   splitOverlongScenesForLongForm,
 } from './llmGenerator';
 
@@ -19,6 +26,10 @@ const ORIGINAL_ENV = {
   GNAI_URL: process.env.GNAI_URL,
   GNAI_TOKEN: process.env.GNAI_TOKEN,
   GNAI_MODEL: process.env.GNAI_MODEL,
+  GNAI_PLANNING_MODEL: process.env.GNAI_PLANNING_MODEL,
+  GNAI_FAST_MODEL: process.env.GNAI_FAST_MODEL,
+  GNAI_DECISION_MODEL: process.env.GNAI_DECISION_MODEL,
+  LLM_MODEL_ROUTING_ENABLED: process.env.LLM_MODEL_ROUTING_ENABLED,
   LLM_BASE_URL: process.env.LLM_BASE_URL,
   LLM_API_KEY: process.env.LLM_API_KEY,
   LLM_MODEL: process.env.LLM_MODEL,
@@ -29,6 +40,10 @@ function clearLlmEnv() {
   delete process.env.GNAI_URL;
   delete process.env.GNAI_TOKEN;
   delete process.env.GNAI_MODEL;
+  delete process.env.GNAI_PLANNING_MODEL;
+  delete process.env.GNAI_FAST_MODEL;
+  delete process.env.GNAI_DECISION_MODEL;
+  delete process.env.LLM_MODEL_ROUTING_ENABLED;
   delete process.env.LLM_BASE_URL;
   delete process.env.LLM_API_KEY;
   delete process.env.LLM_MODEL;
@@ -79,6 +94,83 @@ describe('llmGenerator', () => {
     restoreLlmEnv();
   });
 
+  it('preserves concrete and abstract visual direction in Blender mode', () => {
+    const concrete = makeScene({
+      visualDescription: '一輛玩具車向前移動，車頂小風車旋轉，放大鏡從右側滑入。',
+      diagramData: {
+        modelScene: {
+          preset: 'abstract-3d',
+          visualMode: 'concrete-3d',
+          concreteObjects: ['toy-car', 'windmill', 'magnifying-glass'],
+          objectRelations: ['windmill attached to toy-car'],
+        },
+      },
+    });
+    const abstract = makeScene({
+      title: '摘要',
+      visualDescription: '三個概念以流程圓盤排列。',
+      remotionPrimitives: ['popping-word-captions'],
+      diagramData: {
+        modelScene: {
+          preset: 'abstract-3d',
+          visualMode: 'abstract-remotion',
+          remotionElements: ['caption', 'flow'],
+        },
+      },
+    });
+
+    const [directedConcrete, directedAbstract] = ensure3dDirectorPlan([concrete, abstract], 'blender-models');
+    expect(directedConcrete.diagramData?.modelScene).toMatchObject({
+      visualMode: 'concrete-3d',
+      concreteObjects: ['toy-car', 'windmill', 'magnifying-glass'],
+    });
+    expect(directedConcrete.remotionPrimitives).toEqual([]);
+    expect(directedAbstract.diagramData?.modelScene).toMatchObject({
+      visualMode: 'abstract-remotion',
+      remotionElements: ['caption', 'flow'],
+    });
+    expect(directedAbstract.remotionPrimitives).toContain('popping-word-captions');
+  });
+
+  it('routes each stage through the configured decision model', async () => {
+    process.env.GNAI_DECISION_MODEL = 'microsoft-decision-1.1';
+    process.env.GNAI_PLANNING_MODEL = 'planner-model';
+    process.env.GNAI_FAST_MODEL = 'fast-model';
+    process.env.LLM_MODEL_ROUTING_ENABLED = 'true';
+    const fetchMock = vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
+      const request = JSON.parse(String(init?.body));
+      const plannerChoice = Object.entries(request.questions.model.criteria)
+        .find(([, value]) => (value as { description: string }).description.includes('planner-model'))?.[0];
+      return new Response(JSON.stringify({
+        model: 'microsoft-decision-1.1',
+        answers: { model: { type: 'choice', choice: plannerChoice, confidence: 0.99 } },
+      }), { status: 200 });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    const selected = await selectLlmModelForStage(
+      'multi-scene-planning',
+      {
+        provider: 'intel-gnai',
+        baseUrl: 'https://gnai.intel.com/api/providers/openai/v1',
+        apiKey: 'test-key',
+        model: 'fast-model',
+      },
+      'Generate a 34-scene structured course.'
+    );
+
+    expect(selected).toBe('planner-model');
+    expect(String(fetchMock.mock.calls[0][0])).toBe('https://gnai.intel.com/api/providers/typesafe/v1/systemone');
+    const decisionRequest = JSON.parse(String(fetchMock.mock.calls[0][1]?.body));
+    expect(decisionRequest.model).toBe('microsoft-decision-1.1');
+    expect(Object.values(decisionRequest.questions.model.criteria)).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ description: expect.stringContaining('planner-model') }),
+        expect.objectContaining({ description: expect.stringContaining('fast-model') }),
+      ])
+    );
+  });
+
   it('infers matching effects and templates from technical narration', () => {
     expect(inferEffectFromScriptAndTemplate('示波器抓到電源雜訊與 jitter 超標', 'architecture-flow')).toBe('glitch-alert');
     expect(inferEffectFromScriptAndTemplate('依序完成 handshake 時序步驟', 'architecture-flow')).toBe('cascade-reveal');
@@ -99,6 +191,45 @@ describe('llmGenerator', () => {
     expect(status.configured).toBe(true);
     expect(status.source).toBe('env');
     expect(status.model).toBe('gpt-5-mini');
+  });
+
+  it('sends the scene snapshot and exact visual description to the AI reviewer', async () => {
+    const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'scene-vision-qa-'));
+    const imagePath = path.join(tempDir, 'scene.png');
+    fs.writeFileSync(imagePath, Buffer.from([1, 2, 3, 4]));
+    const fetchMock = vi.fn(async (_input: RequestInfo | URL, _init?: RequestInit) => new Response(JSON.stringify({
+      choices: [{ message: { content: JSON.stringify({
+        passed: true,
+        score: 94,
+        summary: '快照符合畫面對應。',
+        mismatches: [],
+      }) } }],
+    }), { status: 200 }));
+    vi.stubGlobal('fetch', fetchMock);
+
+    try {
+      const verdict = await compareSceneSnapshotWithLlm({
+        imagePath,
+        visualDescription: '大型天線位於右側，封包沿虛線向左移動。',
+        sceneTitle: 'Beamforming',
+        sceneScript: '訊號會集中朝向接收端。',
+        llmConfig: {
+          provider: 'openai-compatible',
+          baseUrl: 'https://api.example.com/v1',
+          apiKey: 'vision-key',
+          model: 'vision-model',
+        },
+      });
+
+      expect(verdict.passed).toBe(true);
+      expect(verdict.score).toBe(94);
+      const requestBody = JSON.parse(String(fetchMock.mock.calls[0][1]?.body));
+      const userContent = requestBody.messages[1].content;
+      expect(userContent[0].text).toContain('大型天線位於右側');
+      expect(userContent[1].image_url.url).toBe('data:image/png;base64,AQIDBA==');
+    } finally {
+      fs.rmSync(tempDir, { recursive: true, force: true });
+    }
   });
 
   it('resolves explicit manual domain without calling LLM', async () => {
@@ -707,6 +838,40 @@ describe('llmGenerator', () => {
     expect(result[1].visualDescription).toContain('列出三項學習目標');
   });
 
+  it('deduplicates a paraphrased Scene 2 learning preview instead of inserting a second agenda scene', () => {
+    type Payload = Parameters<typeof ensureCourseStructure>[0][number];
+    const scene = (title: string, template: Payload['template'], script: string): Payload => ({
+      title,
+      subtitle: '',
+      durationSeconds: template === 'title-hero' ? 6 : 10,
+      template,
+      effect: 'zoom-focus',
+      visualDescription: '',
+      keyPoints: [],
+      script,
+    });
+    const scenes: Payload[] = [
+      scene('無線小偵探', 'title-hero', '人走過客廳，沒留下腳印。'),
+      scene('關燈也知道？', 'element-composed', '這部影片你會學三件事：怎麼察覺、怎麼少猜錯、怎麼安心用。關了燈，怎麼知道有人走過？'),
+      ...['看見變化', '猜得更準', '安心使用'].map((title) =>
+        scene(title, 'chapter-divider', `進入${title}。`)
+      ),
+      scene('小偵探結案', 'summary-takeaways', '一起試試。'),
+    ];
+
+    const result = ensureCourseStructure(scenes, {
+      topic: 'Wi-Fi 感測入門',
+      targetSeconds: 60,
+      language: 'zh-TW',
+    });
+
+    const previews = result.filter((item, index) => index > 0 && isLearningPreviewScene(item));
+    expect(previews).toHaveLength(1);
+    expect(previews[0]).toBe(result[1]);
+    expect(previews[0].script).toMatch(/第一，.*第二，.*第三，/);
+    expect(previews[0].script).toContain('關了燈，怎麼知道有人走過？');
+  });
+
   it('repairs the learning preview after AI regeneration of Scene 2', async () => {
     clearLlmEnv();
     const scene = makeScene({
@@ -997,6 +1162,7 @@ describe('llmGenerator', () => {
     clearLlmEnv();
     process.env.GNAI_TOKEN = 'env-test-token';
     process.env.GNAI_MODEL = 'gpt-5-mini';
+    process.env.LLM_MODEL_ROUTING_ENABLED = 'false';
 
     expect(resolveLlmConfig(undefined, 'planning').model).toBe('claude-opus-5-5');
     expect(resolveLlmConfig(undefined, 'fast').model).toBe('gpt-5-mini');

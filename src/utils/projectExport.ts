@@ -1,5 +1,6 @@
 import type { RenderedVideoRecord, TrainingProject } from '../types/training';
 import { generateProjectCaptions, serializeCaptions } from './captions';
+import { captureSeriesTemplate } from './seriesTemplates';
 
 export interface ProjectExportManifest {
   formatVersion: 1;
@@ -15,6 +16,8 @@ export interface ProjectExportManifest {
   included: {
     editableProject: true;
     captions: true;
+    uploadMetadata: true;
+    seriesTemplate: true;
     renderedVideo: boolean;
     assets: boolean;
   };
@@ -57,11 +60,61 @@ export async function buildProjectExportZip(params: {
   const projectJson = JSON.stringify(exportProject, null, 2);
   const srt = serializeCaptions(captions, 'srt');
   const vtt = serializeCaptions(captions, 'vtt');
-  const files = ['project.json', 'captions/project.srt', 'captions/project.vtt'];
+  let elapsedSeconds = 0;
+  const chapters = project.scenes.map((scene) => {
+    const seconds = scene.tts?.actualDurationSec && scene.tts.actualDurationSec > 0
+      ? Math.round(scene.tts.actualDurationSec)
+      : scene.durationSeconds;
+    const chapter = { seconds: elapsedSeconds, title: scene.chapterTitle || scene.title };
+    elapsedSeconds += seconds;
+    return chapter;
+  }).filter((chapter, index, all) => index === 0 || chapter.title !== all[index - 1].title);
+  const uniqueTakeaways = [...new Set(project.scenes.flatMap((scene) => scene.keyPoints))]
+    .filter(Boolean)
+    .slice(0, 12);
+  const uploadMetadata = {
+    titleOptions: [
+      project.title,
+      `${project.title}｜完整教學`,
+      `${project.title}：重點一次看懂`,
+    ],
+    description: [
+      project.subtitle,
+      '',
+      ...uniqueTakeaways.slice(0, 3).map((item) => `• ${item}`),
+      '',
+      chapters.map(({ seconds, title }) => `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')} ${title}`).join('\n'),
+    ].join('\n'),
+    chapters,
+    tags: uniqueTakeaways,
+    sourceUrls: project.brief?.sourceUrls ?? [],
+    language: project.language ?? 'zh-TW',
+    approval: {
+      brief: project.productionReview?.brief ?? { status: 'pending' },
+      final: project.productionReview?.final ?? { status: 'pending' },
+      approvedScenes: project.scenes.filter((scene) =>
+        scene.review?.script.status === 'approved' &&
+        scene.review?.storyboard.status === 'approved' &&
+        scene.review?.voice.status === 'approved'
+      ).length,
+      totalScenes: project.scenes.length,
+    },
+  };
+  const files = [
+    'project.json',
+    'captions/project.srt',
+    'captions/project.vtt',
+    'upload/metadata.json',
+    'upload/description.txt',
+    'templates/series-template.json',
+  ];
 
   zip.file('project.json', projectJson);
   zip.file('captions/project.srt', srt);
   zip.file('captions/project.vtt', vtt);
+  zip.file('upload/metadata.json', JSON.stringify(uploadMetadata, null, 2));
+  zip.file('upload/description.txt', uploadMetadata.description);
+  zip.file('templates/series-template.json', JSON.stringify(captureSeriesTemplate(project), null, 2));
 
   const assetRecords: ProjectExportManifest['assets'] = [];
   for (const [index, assetUrl] of [...collectLocalAssetUrls(exportProject)].entries()) {
@@ -105,6 +158,8 @@ export async function buildProjectExportZip(params: {
     included: {
       editableProject: true,
       captions: true,
+      uploadMetadata: true,
+      seriesTemplate: true,
       renderedVideo: Boolean(renderedVideo),
       assets: assetRecords.length > 0,
     },

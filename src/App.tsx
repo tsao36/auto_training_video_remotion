@@ -4,6 +4,7 @@ import {
   Activity,
   CheckCircle2,
   Clock,
+  Copy,
   Cpu,
   Download,
   FileAudio,
@@ -40,7 +41,9 @@ import { SourceWizardModal } from './components/SourceWizardModal';
 import { TechnicalTermsWhitelistModal } from './components/TechnicalTermsWhitelistModal';
 import { TtsProgressPanel } from './components/TtsProgressPanel';
 import { RecordedVoiceSubmission, VoiceRecorderModal } from './components/VoiceRecorderModal';
+import { LlmModelSelect } from './components/LlmModelSelect';
 import { TechTrainingVideo } from './remotion/TechTrainingVideo';
+import { resolveScene3dObjects } from './remotion/scenes/BlenderWifiStage';
 import {
   DEFAULT_VIDEO_CAPTION_STYLE,
   DOMAIN_META,
@@ -86,6 +89,12 @@ import {
 import { getSceneIndexAtFrame } from './utils/playerPlaylist';
 import { splitScriptIntoSentences } from './utils/sentenceEffects';
 import { buildProjectExportZip } from './utils/projectExport';
+import { saveSeriesTemplate } from './utils/seriesTemplates';
+import {
+  countApprovedScenes,
+  invalidateSceneReviews,
+  sceneStageReady,
+} from './utils/productionReview';
 import {
   balanceScenesToDuration,
   computeRichnessDuration,
@@ -131,6 +140,7 @@ export function App() {
   const [voiceError, setVoiceError] = useState<string | null>(null);
   const [sceneAiLoading, setSceneAiLoading] = useState<string | null>(null);
   const [sceneTweakPrompt, setSceneTweakPrompt] = useState('');
+  const [directorJsonCopied, setDirectorJsonCopied] = useState(false);
   const [metaphorReviewLoading, setMetaphorReviewLoading] = useState(false);
   const [onlineImagesLoading, setOnlineImagesLoading] = useState(false);
   const [uploadingRefImage, setUploadingRefImage] = useState(false);
@@ -468,14 +478,36 @@ export function App() {
     ].some((key) => Object.prototype.hasOwnProperty.call(patch, key));
     setProject((prev) => ({
       ...prev,
+      productionReview: prev.productionReview
+        ? {
+            ...prev.productionReview,
+            final: { status: 'pending' },
+          }
+        : prev.productionReview,
       technicalTermsWhitelist: candidateSourcesChanged && prev.technicalTermsWhitelist
         ? { ...prev.technicalTermsWhitelist, reviewedAt: undefined }
         : prev.technicalTermsWhitelist,
       scenes: prev.scenes.map((scene, index) => {
         if (index !== idx) return scene;
         const next = { ...scene, ...patch };
+        const storyboardChanged = [
+          'visualDescription',
+          'diagramData',
+          'remotionPrimitives',
+          'template',
+          'animation',
+          'keyPoints',
+        ].some((key) => Object.prototype.hasOwnProperty.call(patch, key));
+        const voiceChanged = ['script', 'tts', 'durationSeconds'].some((key) =>
+          Object.prototype.hasOwnProperty.call(patch, key)
+        );
         return {
           ...next,
+          review: invalidateSceneReviews(scene.review, {
+            script: patch.script !== undefined || patch.title !== undefined,
+            storyboard: storyboardChanged,
+            voice: voiceChanged,
+          }),
           remotionPrimitives: ensurePoppingTechnicalTermsPrimitive(
             next.script,
             next.remotionPrimitives
@@ -490,6 +522,27 @@ export function App() {
             : next.captions,
         };
       }),
+    }));
+  };
+
+  const updateSceneReview = (
+    idx: number,
+    stage: keyof NonNullable<SceneSpec['review']>,
+    decision: NonNullable<SceneSpec['review']>[typeof stage]
+  ) => {
+    setProject((prev) => ({
+      ...prev,
+      scenes: prev.scenes.map((scene, index) => index === idx
+        ? {
+            ...scene,
+            review: {
+              script: scene.review?.script ?? { status: 'pending' },
+              storyboard: scene.review?.storyboard ?? { status: 'pending' },
+              voice: scene.review?.voice ?? { status: 'pending' },
+              [stage]: decision,
+            },
+          }
+        : scene),
     }));
   };
 
@@ -532,6 +585,7 @@ export function App() {
           rawText: project.rawSourceText,
           language: project.language || DEFAULT_CONTENT_LANGUAGE,
           odmMode: Boolean(project.odmMode),
+          scene3dMode: project.scene3dMode ?? 'procedural',
           llmConfig: project.llmConfig,
           allScenes: project.scenes,
           audience: project.brief?.audience,
@@ -1141,7 +1195,7 @@ export function App() {
 
   useEffect(() => {
     if (view !== 'editor') return;
-    if (!project.ttsDeferred) {
+    if (!project.ttsDeferred && sceneStageReady(project, 'script')) {
       void synthesizeScenesConcurrent(
         project.id,
         project.scenes,
@@ -1157,7 +1211,19 @@ export function App() {
   }, [project.id, view]);
 
   const synthesizeAllScenes = async () => {
-    setProject((prev) => (prev.ttsDeferred ? { ...prev, ttsDeferred: false } : prev));
+    if (!sceneStageReady(project, 'script')) {
+      setAiNotice('請先在「檢視腳本」逐幕審核腳本；全部核准後才能產生 TTS。');
+      setIsScriptReviewOpen(true);
+      return;
+    }
+    setProject((prev) => ({
+      ...prev,
+      ttsDeferred: false,
+      productionReview: {
+        brief: prev.productionReview?.brief ?? { status: 'approved' },
+        final: { status: 'pending' },
+      },
+    }));
     await synthesizeScenesConcurrent(
       project.id,
       project.scenes,
@@ -1333,6 +1399,23 @@ export function App() {
   };
 
   const requestRender = (previewOnlySceneIndex?: number) => {
+    if (previewOnlySceneIndex === undefined) {
+      if (!sceneStageReady(project, 'script')) {
+        setAiNotice('完整輸出前需完成每幕腳本審核。');
+        setIsScriptReviewOpen(true);
+        return;
+      }
+      if (!sceneStageReady(project, 'storyboard')) {
+        setAiNotice('完整輸出前需完成每幕分鏡與 Remotion 元件審核。');
+        setIsScriptReviewOpen(true);
+        return;
+      }
+      if (!sceneStageReady(project, 'voice')) {
+        setAiNotice('完整輸出前需確認每幕配音與字幕。');
+        setIsScriptReviewOpen(true);
+        return;
+      }
+    }
     setQualityModal({ open: true, tab: 'quality', renderReview: previewOnlySceneIndex ?? null });
   };
 
@@ -1345,7 +1428,20 @@ export function App() {
       setIsTechnicalTermsOpen(true);
       return;
     }
-    void executeRender(previewOnlySceneIndex, targetProject);
+    const approvedProject: TrainingProject = previewOnlySceneIndex === undefined
+      ? {
+          ...targetProject,
+          productionReview: {
+            brief: targetProject.productionReview?.brief ?? { status: 'approved' },
+            final: { status: 'approved', reviewedAt: new Date().toISOString() },
+          },
+        }
+      : targetProject;
+    if (approvedProject !== targetProject) {
+      setProject(approvedProject);
+      void saveProjectToDisk(approvedProject, false);
+    }
+    void executeRender(previewOnlySceneIndex, approvedProject);
   };
 
   const cancelActiveRender = async () => {
@@ -1694,7 +1790,9 @@ export function App() {
               ? `配音中 (${readyTtsCount}/${project.scenes.length})`
               : readyTtsCount === project.scenes.length
               ? `語音就緒 (${readyTtsCount}/${project.scenes.length})`
-              : `全部配音 (${readyTtsCount}/${project.scenes.length})`}
+              : sceneStageReady(project, 'script')
+              ? `全部配音 (${readyTtsCount}/${project.scenes.length})`
+              : `先核准腳本 (${countApprovedScenes(project, 'script')}/${project.scenes.length})`}
           </button>
 
           <button
@@ -1720,6 +1818,20 @@ export function App() {
               : qualityReport.warningCount > 0
               ? ` (${qualityReport.warningCount}警)`
               : ' OK'}
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              const template = saveSeriesTemplate(project);
+              setAiNotice(`已儲存系列模板「${template.name}」，下次建立影片可一鍵套用。`);
+            }}
+            disabled={project.scenes.length === 0}
+            title="保存此專案的主題風格、語言、節奏、配音與審核規則，供後續系列沿用"
+            className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs font-semibold text-slate-200 flex items-center gap-1.5 transition disabled:opacity-50"
+          >
+            <Layers className="w-3.5 h-3.5 text-emerald-400" />
+            存系列模板
           </button>
 
           <button
@@ -2761,6 +2873,95 @@ export function App() {
                   </label>
                 </section>
 
+                {project.scene3dMode === 'blender-models' && (
+                  <details open className="rounded-lg border border-cyan-500/25 bg-cyan-500/[0.04]">
+                    <summary className="cursor-pointer list-none px-3 py-2.5 flex items-center justify-between gap-3 border-b border-slate-800">
+                      <span className="text-xs font-bold text-cyan-200">3D Director Instruction</span>
+                      <span className="text-[10px] text-slate-500">debug · scene {selectedSceneIdx + 1}</span>
+                    </summary>
+                    <div className="p-3 space-y-3">
+                      {selectedScene.diagramData?.modelScene ? (
+                        <>
+                          <div className="grid grid-cols-3 gap-2 text-[10px]">
+                            <div className="rounded border border-slate-800 bg-slate-950/60 p-2">
+                              <div className="text-slate-500">Preset</div>
+                              <div className="mt-0.5 font-mono text-cyan-200">{selectedScene.diagramData.modelScene.preset}</div>
+                            </div>
+                            <div className="rounded border border-slate-800 bg-slate-950/60 p-2">
+                              <div className="text-slate-500">Environment</div>
+                              <div className="mt-0.5 font-mono text-slate-200">{selectedScene.diagramData.modelScene.environment || 'default'}</div>
+                            </div>
+                            <div className="rounded border border-slate-800 bg-slate-950/60 p-2">
+                              <div className="text-slate-500">Lighting</div>
+                              <div className="mt-0.5 font-mono text-slate-200">{selectedScene.diagramData.modelScene.lighting || 'default'}</div>
+                            </div>
+                          </div>
+
+                          <div className="space-y-1.5">
+                            <div className="text-[10px] font-bold text-slate-400">Objects</div>
+                            {resolveScene3dObjects(selectedScene).map((object) => (
+                              <div key={object.id} className="grid grid-cols-[1fr_auto] gap-2 rounded border border-slate-800 bg-slate-950/50 px-2 py-1.5 text-[10px]">
+                                <div className="min-w-0">
+                                  <div className="truncate font-semibold text-slate-200">{object.label}</div>
+                                  <div className="mt-0.5 font-mono text-slate-500">{JSON.stringify(object.startPosition)} → {JSON.stringify(object.endPosition)}</div>
+                                </div>
+                                <span className="self-center rounded bg-slate-800 px-1.5 py-0.5 font-mono text-cyan-300">{object.kind || object.shape}</span>
+                              </div>
+                            ))}
+                            {!selectedScene.diagramData.modelScene.objects?.length && (
+                              <div className="rounded border border-amber-500/30 bg-amber-500/10 px-2 py-1.5 text-[10px] text-amber-200">
+                                Objects below are runtime-inferred from visualDescription and script because the stored instruction omitted them.
+                              </div>
+                            )}
+                          </div>
+
+                          <div className="space-y-1.5">
+                            <div className="text-[10px] font-bold text-slate-400">Shots</div>
+                            {(selectedScene.diagramData.modelScene.shots || []).map((shot, shotIndex) => (
+                              <div key={`${shot.camera}-${shotIndex}`} className="rounded border border-slate-800 bg-slate-950/50 px-2 py-1.5 text-[10px]">
+                                <div className="flex items-center justify-between gap-2">
+                                  <span className="font-mono font-semibold text-cyan-300">{shot.camera}</span>
+                                  <span className="font-mono text-slate-500">{shot.durationSeconds}s</span>
+                                </div>
+                                <div className="mt-1 text-slate-300">{shot.action}</div>
+                                {shot.focus && <div className="mt-0.5 text-slate-500">Focus: {shot.focus}</div>}
+                              </div>
+                            ))}
+                          </div>
+
+                          <div>
+                            <div className="mb-1.5 flex items-center justify-between gap-2">
+                              <span className="text-[10px] font-bold text-slate-400">Serialized modelScene</span>
+                              <button
+                                type="button"
+                                onClick={async () => {
+                                  setDirectorJsonCopied(true);
+                                  try {
+                                    await navigator.clipboard.writeText(JSON.stringify(selectedScene.diagramData?.modelScene, null, 2));
+                                  } catch {
+                                    setAiNotice('無法存取剪貼簿；請直接選取下方 Serialized modelScene JSON。');
+                                  } finally {
+                                    window.setTimeout(() => setDirectorJsonCopied(false), 1500);
+                                  }
+                                }}
+                                className="inline-flex items-center gap-1 rounded border border-slate-700 bg-slate-900 px-2 py-1 text-[10px] font-semibold text-slate-300 hover:bg-slate-800"
+                              >
+                                <Copy className="w-3 h-3" />
+                                {directorJsonCopied ? 'Copied' : 'Copy JSON'}
+                              </button>
+                            </div>
+                            <pre className="max-h-72 overflow-auto rounded border border-slate-800 bg-black/40 p-2.5 text-[10px] leading-relaxed text-slate-300 whitespace-pre-wrap">{JSON.stringify(selectedScene.diagramData.modelScene, null, 2)}</pre>
+                          </div>
+                        </>
+                      ) : (
+                        <div className="rounded border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-[11px] text-amber-200">
+                          3D mode is enabled, but this scene has no `diagramData.modelScene` instruction. The renderer is using narration and visualDescription inference.
+                        </div>
+                      )}
+                    </div>
+                  </details>
+                )}
+
                 <div>
                   <label htmlFor="scene-template" className="block text-[11px] font-semibold text-slate-400 mb-1">
                     Remotion 動態視覺模板
@@ -3128,21 +3329,19 @@ export function App() {
                     </div>
                     <div>
                       <label htmlFor="cfg-llm-model" className="block text-[11px] text-slate-400 mb-1">Model</label>
-                      <input
+                      <LlmModelSelect
                         id="cfg-llm-model"
-                        type="text"
                         value={project.llmConfig?.model ?? DEFAULT_GNAI_CONFIG.model}
-                        onChange={(e) => {
+                        onChange={(model, baseUrl) => {
                           const next = {
                             provider: project.llmConfig?.provider || 'openai-compatible',
-                            baseUrl: project.llmConfig?.baseUrl || DEFAULT_GNAI_CONFIG.baseUrl,
+                            baseUrl: baseUrl || project.llmConfig?.baseUrl || DEFAULT_GNAI_CONFIG.baseUrl,
                             apiKey: project.llmConfig?.apiKey || '',
-                            model: e.target.value,
+                            model,
                           };
                           saveStoredLlmConfig(next);
                           setProject((p) => ({ ...p, llmConfig: next }));
                         }}
-                        className="w-full px-2.5 py-1.5 rounded bg-slate-950 border border-slate-700 text-xs text-white"
                       />
                     </div>
                   </div>
@@ -3353,6 +3552,12 @@ export function App() {
           setIsScriptReviewOpen(false);
           setInspectorTab('script-tts');
           jumpToScene(idx);
+        }}
+        onUpdateReview={updateSceneReview}
+        onPreviewScene={(idx) => {
+          setIsScriptReviewOpen(false);
+          jumpToScene(idx);
+          requestRender(idx);
         }}
       />
 

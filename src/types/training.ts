@@ -325,12 +325,80 @@ export interface Scene3dAsset {
   targetSize?: number;
   position?: [number, number, number];
   rotation?: [number, number, number];
+  endPosition?: [number, number, number];
+  endRotation?: [number, number, number];
+}
+
+export type Scene3dObjectShape = 'box' | 'sphere' | 'icosahedron' | 'cylinder';
+export type Scene3dObjectKind =
+  | 'router'
+  | 'laptop'
+  | 'person'
+  | 'wall'
+  | 'room'
+  | 'signal'
+  | 'transmitter'
+  | 'receiver'
+  | 'obstacle'
+  | 'toy-car'
+  | 'windmill'
+  | 'magnifying-glass'
+  | 'door'
+  | 'light'
+  | 'lock'
+  | 'bed'
+  | 'pet'
+  | 'checkmark'
+  | 'arrow-path'
+  | 'switch'
+  | 'device'
+  | 'question-box'
+  | 'face'
+  | 'heart'
+  | 'disc'
+  | 'ball'
+  | 'plant'
+  | 'packet'
+  | 'generic';
+export type Scene3dCameraShot = 'wide' | 'medium' | 'close-up' | 'top' | 'orbit';
+export type Scene3dLighting = 'softbox' | 'technical' | 'dramatic';
+export type Scene3dEnvironment = 'dark-studio' | 'engineering-lab' | 'signal-space';
+
+export interface Scene3dObject {
+  id: string;
+  label: string;
+  kind?: Scene3dObjectKind;
+  shape: Scene3dObjectShape;
+  startPosition: [number, number, number];
+  endPosition: [number, number, number];
+  startRotation?: [number, number, number];
+  endRotation?: [number, number, number];
+  targetSize?: number;
+}
+
+export interface Scene3dShot {
+  durationSeconds: number;
+  camera: Scene3dCameraShot;
+  action: string;
+  focus?: string;
+  cameraFrom?: [number, number, number];
+  cameraTo?: [number, number, number];
+  lookAt?: [number, number, number];
 }
 
 export interface Scene3dSpec {
   preset: 'wifi-ap-pc' | 'abstract-3d';
+  visualMode?: 'concrete-3d' | 'abstract-remotion';
+  concreteObjects?: string[];
+  objectRelations?: string[];
+  abstractOverlays?: string[];
+  remotionElements?: string[];
   assets?: Scene3dAsset[];
+  objects?: Scene3dObject[];
   labels?: string[];
+  shots?: Scene3dShot[];
+  environment?: Scene3dEnvironment;
+  lighting?: Scene3dLighting;
 }
 
 export interface SceneReferenceImage {
@@ -505,6 +573,20 @@ export interface PptxSlideData {
   notes?: string;
 }
 
+export type ReviewStatus = 'pending' | 'approved' | 'changes-requested';
+
+export interface ReviewDecision {
+  status: ReviewStatus;
+  comment?: string;
+  reviewedAt?: string;
+}
+
+export interface SceneReviewState {
+  script: ReviewDecision;
+  storyboard: ReviewDecision;
+  voice: ReviewDecision;
+}
+
 export interface SceneSpec {
   id: string;
   index: number;
@@ -524,6 +606,7 @@ export interface SceneSpec {
   pptxNotes?: string;
   tts: SceneTtsState;
   animation: SceneAnimationConfig;
+  review?: SceneReviewState;
   sentenceCues?: SentenceEffectCue[];
   captions?: Caption[];
 }
@@ -603,6 +686,11 @@ export const DEFAULT_VIDEO_CAPTION_STYLE: VideoCaptionStyle = {
 
 export type VideoThemeId = 'amber-explainer';
 
+export interface ProductionReviewState {
+  brief: ReviewDecision;
+  final: ReviewDecision;
+}
+
 export interface TrainingProject {
   id: string;
   title: string;
@@ -629,6 +717,7 @@ export interface TrainingProject {
     generatedAt?: string;
     reviewedAt?: string;
   };
+  productionReview?: ProductionReviewState;
   llmConfig?: LlmConfig;
   ttsConfig: TtsEngineConfig;
   // When true, TTS is not auto-generated on open; the user starts it after reviewing the script.
@@ -667,10 +756,32 @@ export interface TrainingProject {
   scenes: SceneSpec[];
 }
 
+export interface SceneVisualQaResult {
+  sceneIndex: number;
+  sceneId: string;
+  title: string;
+  snapshotUrl: string;
+  visualDescription: string;
+  model?: string;
+  score: number | null;
+  passed: boolean;
+  summary: string;
+  mismatches: string[];
+}
+
+export interface VisualQaResult {
+  passed: boolean;
+  checkedScenes: number;
+  matchedScenes: number;
+  summary: string;
+  scenes: SceneVisualQaResult[];
+}
+
 export interface MediaQaResult {
   audioExpected: boolean;
   audioStream: boolean;
   maxVolumeDb: number | null;
+  visualQa?: VisualQaResult;
   passed: boolean;
   summary: string;
 }
