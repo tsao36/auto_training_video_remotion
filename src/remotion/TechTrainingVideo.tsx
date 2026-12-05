@@ -10,6 +10,7 @@ import {
   getSceneStageStyle,
 } from './lib/scene-layout-policy';
 import { SceneRenderer } from './scenes/SceneRenderer';
+import { IllustratedPage } from './components/IllustratedPage';
 
 export interface TechTrainingVideoProps {
   projectTitle: string;
@@ -78,7 +79,7 @@ export const TechTrainingVideo: React.FC<TechTrainingVideoProps> = ({
                     overflow: 'hidden',
                   }}
                 >
-                  <div
+                  {scene.illustratedBoard ? <IllustratedPage board={scene.illustratedBoard} title={scene.title} duration={effectiveDuration}/> : <div
                     style={getSceneStageStyle()}
                   >
                     <SceneRenderer
@@ -94,7 +95,7 @@ export const TechTrainingVideo: React.FC<TechTrainingVideoProps> = ({
                       accentColor={scene.animation.accentColor || getVideoTheme(videoTheme).accentColor}
                       audioUrl={resolvedAudio}
                     />
-                  </div>
+                  </div>}
                 </div>
                 <HudOverlay
                   projectTitle={projectTitle}

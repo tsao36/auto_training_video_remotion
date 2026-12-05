@@ -10,6 +10,7 @@ import {
   ensure3dDirectorPlan,
   ensureCourseStructure,
   generateVideoPlanWithLlm,
+  generateIllustratedPlan,
   getEnvLlmStatus,
   hasMatchingDiagramData,
   inferEffectFromScriptAndTemplate,
@@ -92,6 +93,51 @@ describe('llmGenerator', () => {
   afterEach(() => {
     vi.unstubAllGlobals();
     restoreLlmEnv();
+  });
+
+  it('retries malformed illustrations without duplicating scenes or losing captions', async () => {
+    clearLlmEnv();
+    const shape = {d:'M0 0L40 10L0 20Z',fill:'#778899'};
+    const board = {setting:'窗台',before:'葉片飄在空中',after:'葉片落在土上',background:'#eeddbb',scenery:[shape],props:[{kind:'object',label:'葉片',color:'#558844',from:[30,30],to:[60,65],paths:[shape]}]};
+    const titles = ['葉片落下','風把葉吹走','葉片落地'];
+    const replies = [{title:'風中的葉片',scenes:titles.map(title=>({title,script:`仔細觀察，${title}。`}))},{boards:[]},{boards:[board,board,board]}];
+    const fetchMock = vi.fn(async () => new Response(JSON.stringify({choices:[{message:{content:JSON.stringify(replies.shift())}}]}), {status:200}));
+    vi.stubGlobal('fetch',fetchMock);
+    const plan = await generateIllustratedPlan('風中的葉片',30,{provider:'openai-compatible',baseUrl:'http://localhost:1234/v1',model:'test'});
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+    expect(plan.scenes.map(scene=>scene.title)).toEqual(titles);
+    expect(plan.scenes.reduce((seconds,scene)=>seconds+scene.durationSeconds,0)).toBe(30);
+    expect(plan.scenes.every(scene=>scene.animation.showSubtitles && scene.captions?.length && scene.illustratedBoard?.scenery?.length)).toBe(true);
+  });
+
+  it('retries only the scene missing scenery in a later illustration batch', async () => {
+    clearLlmEnv();
+    const titles=['開場','觀察','預測','示範','練習','檢查'];
+    const board={before:'站在門前',after:'走進教室',background:'#eeddbb',scenery:[{d:'M0 0L50 0L50 50Z',fill:'#887766'}],props:[{kind:'adult',label:'老師',color:'#557744',from:[30,30],to:[60,65]}]};
+    const boards=titles.map(setting=>({...board,setting}));
+    const replies=[{title:'教室',scenes:titles.map(title=>({title,script:'一起觀察教室。'}))},{boards:boards.slice(0,3)},{boards:[boards[3],{...boards[4],scenery:undefined},boards[5]]},{boards:[boards[4]]}];
+    const fetchMock=vi.fn(async (_url:unknown,_init:RequestInit)=>new Response(JSON.stringify({choices:[{message:{content:JSON.stringify(replies.shift())}}]})));
+    vi.stubGlobal('fetch',fetchMock);
+    const progress=vi.fn();
+    const plan=await generateIllustratedPlan('教室',60,{provider:'openai-compatible',baseUrl:'http://localhost:1234/v1',model:'test'},'',{script:'script-model',boards:'board-model'},progress);
+    expect(fetchMock.mock.calls.map(call=>JSON.parse(String(call[1].body)).model)).toEqual(['script-model','board-model','board-model','board-model']);
+    expect(progress).toHaveBeenCalledWith({stage:'boards',detail:'重試第 5 幕',model:'board-model'});
+    const messages=JSON.parse(String(fetchMock.mock.calls[3][1].body)).messages;
+    expect(JSON.parse(messages.at(-1).content).scenes.map((scene:{sceneNumber:number})=>scene.sceneNumber)).toEqual([5]);
+    expect(plan.scenes.map(scene=>scene.illustratedBoard?.setting)).toEqual(titles);
+  });
+
+  it('redraws the actual illustrated board without replacing narration on visual sync', async () => {
+    clearLlmEnv();
+    const shape={d:'M0 0L42 0L35 20Z',fill:'#446655'};
+    const board:NonNullable<SceneSpec['illustratedBoard']>={setting:'客廳',before:'平板未連線',after:'網頁開啟',background:'#eeeedd',scenery:[shape],props:[{kind:'object',label:'平板',color:'#446655',from:[30,40],to:[45,60],paths:[shape]}]};
+    const scene=makeScene({illustratedBoard:board});
+    const redraw={...board,setting:'客廳窗旁'};
+    vi.stubGlobal('fetch',vi.fn(async()=>new Response(JSON.stringify({choices:[{message:{content:JSON.stringify({script:'不應取代原旁白',board:redraw})}}]}))));
+    const result=await regenerateSceneWithLlm({topic:'平板怎麼上網',scene,action:'sync-visual-to-script',llmConfig:{provider:'openai-compatible',baseUrl:'http://localhost:1234/v1',model:'test'}});
+    expect(result.scenePatch.illustratedBoard).toEqual(redraw);
+    expect(result.scenePatch.script).toBeUndefined();
+    expect(result.scenePatch.tts).toBeUndefined();
   });
 
   it('preserves concrete and abstract visual direction in Blender mode', () => {

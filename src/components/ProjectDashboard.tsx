@@ -14,13 +14,13 @@ import {
   Trash2,
   Tv,
   Upload,
-  Wand2,
 } from 'lucide-react';
 import { DOMAIN_META, SavedProjectSummary } from '../types/training';
 import { formatDuration } from '../utils/planGenerator';
 import { SettingsPanel } from './SettingsPanel';
 import { RemotionPlayground } from './RemotionPlayground';
-import { RemotionCreateModal } from './RemotionCreateModal';
+import {CHAT_MODEL_IDS} from '../utils/llmModelCatalog';
+import type {StageEvent,StageModels} from '../utils/illustratedStages';
 
 interface ProjectDashboardProps {
   projects: SavedProjectSummary[];
@@ -29,7 +29,7 @@ interface ProjectDashboardProps {
   onOpenProject: (projectId: string) => Promise<void>;
   onOpenPlayer: (projectId?: string) => void;
   onDeleteProject: (projectId: string) => Promise<void>;
-  onCreateWithAi: () => void;
+  onIllustrate: (topic:string, seconds:number, audience:string, models:StageModels, report:(event:StageEvent)=>void) => Promise<void>;
   onImportPackage: (file: File) => Promise<void>;
 }
 
@@ -60,16 +60,22 @@ export const ProjectDashboard: React.FC<ProjectDashboardProps> = ({
   onOpenProject,
   onOpenPlayer,
   onDeleteProject,
-  onCreateWithAi,
+  onIllustrate,
   onImportPackage,
 }) => {
   const [query, setQuery] = useState('');
+  const [topic,setTopic]=useState('');
+  const [audience,setAudience]=useState('');
+  const [seconds,setSeconds]=useState(300);
+  const [drawing,setDrawing]=useState(false);
+  const [drawError,setDrawError]=useState('');
+  const [models,setModels]=useState<StageModels>({});
+  const [events,setEvents]=useState<StageEvent[]>([]);
   const [filter, setFilter] = useState<FilterMode>('all');
   const [openingId, setOpeningId] = useState<string | null>(null);
   const [importing, setImporting] = useState(false);
   const importFileRef = useRef<HTMLInputElement>(null);
   const [tab, setTab] = useState<'projects' | 'playground' | 'settings'>('projects');
-  const [remotionCreateOpen, setRemotionCreateOpen] = useState(false);
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -149,27 +155,24 @@ export const ProjectDashboard: React.FC<ProjectDashboardProps> = ({
             {importing ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Upload className="w-3.5 h-3.5 text-cyan-400" />}
             匯入專案 ZIP
           </button>
-          <button
-            type="button"
-            onClick={() => setRemotionCreateOpen(true)}
-            className="px-3.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-100 text-xs font-bold flex items-center gap-1.5 transition"
-          >
-            <Sparkles className="w-3.5 h-3.5 text-cyan-400" />
-            Remotion Create Agent
-          </button>
-          <button
-            type="button"
-            onClick={onCreateWithAi}
-            className="px-3.5 py-1.5 rounded-lg bg-cyan-500 hover:bg-cyan-400 text-slate-950 text-xs font-bold flex items-center gap-1.5 transition"
-          >
-            <Wand2 className="w-3.5 h-3.5" />
-            AI 主題生成 / 匯入
-          </button>
         </div>
       </header>
 
       <main className="flex-1 overflow-y-auto">
         <div className="w-full mx-auto px-6 py-8 space-y-8">
+          {tab==='projects' && <form className="flex flex-wrap items-end gap-3" onSubmit={async event=>{event.preventDefault();if(drawing||topic.trim().length<2)return;setDrawing(true);setDrawError('');setEvents([]);try{await onIllustrate(topic.trim(),seconds,audience.trim(),models,event=>setEvents(previous=>[...previous,event]));}catch(error){setDrawError(error instanceof Error?error.message:'分鏡生成失敗');}finally{setDrawing(false);}}}>
+            <h2 className="w-full text-lg font-semibold text-white">建立小偵探風格教學影片</h2>
+            <label className="grid flex-1 min-w-48 gap-2 text-sm font-bold text-slate-200">教學主題<input required minLength={2} maxLength={240} disabled={drawing} value={topic} onChange={event=>setTopic(event.target.value)} placeholder="輸入主題，例如：平板怎麼上網" className="rounded border border-slate-600 bg-slate-900 px-3 py-2 text-white"/></label>
+            <label className="grid gap-2 text-xs text-slate-300">片長<select disabled={drawing} value={seconds} onChange={event=>setSeconds(Number(event.target.value))} className="rounded border border-slate-600 bg-slate-900 px-3 py-2 text-sm"><option value={30}>30 秒</option><option value={60}>1 分鐘</option><option value={300}>5 分鐘</option></select></label>
+            <label className="grid gap-2 text-xs text-slate-300">目標觀眾（選填）<input value={audience} onChange={event=>setAudience(event.target.value)} maxLength={120} disabled={drawing} placeholder="由主題推定" className="rounded border border-slate-600 bg-slate-900 px-3 py-2 text-sm text-white"/></label>
+            <button disabled={drawing||topic.trim().length<2} className="flex items-center gap-2 rounded bg-cyan-400 px-4 py-2 text-sm font-bold text-slate-950 disabled:opacity-50">{drawing?<Loader2 size={16} className="animate-spin"/>:<Film size={16}/>} {drawing?'正在生成分鏡…':'生成教學分鏡'}</button>
+            {drawError&&<p role="alert" className="w-full text-sm text-red-300">{drawError}</p>}
+            <ol aria-label="影片製作階段" className="grid w-full gap-4 border-y border-slate-700 py-4 sm:grid-cols-2 xl:grid-cols-4">
+              {(['script','boards'] as const).map((stage,index)=>{const latest=events.filter(event=>event.stage===stage).at(-1);return <li key={stage}><label className="grid gap-2 text-sm font-semibold">{index+1}. {stage==='script'?'腳本規劃':'插畫分鏡'}<select aria-label={stage==='script'?'腳本模型':'分鏡模型'} disabled={drawing} value={models[stage]??''} onChange={event=>setModels({...models,[stage]:event.target.value})} className="min-w-0 rounded border border-slate-600 bg-slate-900 p-2"><option value="">自動選擇模型</option>{CHAT_MODEL_IDS.map(model=><option key={model}>{model}</option>)}</select></label><p className="mt-1 text-xs text-slate-300">{latest?.detail??(drawing&&stage==='script'?'等待模型回應':'尚未開始')}</p></li>;})}
+              <li className="text-sm font-semibold">3. 全幕審閱<p className="mt-2 text-xs font-normal text-slate-300">人工核准</p></li><li className="text-sm font-semibold">4. 輸出影片<p className="mt-2 text-xs font-normal text-slate-300">Remotion · 待核准後啟動</p></li>
+            </ol>
+            {events.length>0&&<details open className="w-full text-sm"><summary>本次執行紀錄</summary><ol role="log" className="max-h-52 overflow-auto py-2 text-slate-300">{events.map((event,index)=><li key={index}>{event.stage==='script'?'腳本':'分鏡'} · {event.detail} {event.model&&<code>{event.model}</code>}</li>)}</ol></details>}
+          </form>}
           <div role="tablist" aria-label="總覽分頁" className="flex items-center gap-1 border-b border-slate-800">
             {([
               { key: 'projects', label: '專案', icon: <FolderOpen className="w-3.5 h-3.5" /> },
@@ -265,7 +268,7 @@ export const ProjectDashboard: React.FC<ProjectDashboardProps> = ({
                 </div>
                 <div className="text-xs text-slate-400">
                   {projects.length === 0
-                    ? '使用右上角「AI 主題生成 / 匯入」，或從下方範本開始。'
+                    ? '輸入教學主題即可建立第一份插畫分鏡。'
                     : '請嘗試其他搜尋關鍵字或篩選條件。'}
                 </div>
               </div>
@@ -366,7 +369,6 @@ export const ProjectDashboard: React.FC<ProjectDashboardProps> = ({
           )}
         </div>
       </main>
-      <RemotionCreateModal isOpen={remotionCreateOpen} onClose={() => setRemotionCreateOpen(false)} />
     </div>
   );
 };

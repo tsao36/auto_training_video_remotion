@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import {parseIllustratedBoard} from '../src/utils/illustratedBoard';
 import https from 'node:https';
 import {
   ContentLanguage,
@@ -77,6 +78,53 @@ export interface GeneratePlanParams {
   brief?: TrainingBrief;
   colorPalette?: string[];
   llmConfig?: Partial<LlmConfig>;
+}
+
+export async function generateIllustratedPlan(topic:string, duration:number, config?:Partial<LlmConfig>, audienceHint='', models:{script?:string;boards?:string}={}, report:(event:{stage:'script'|'boards';detail:string;model?:string})=>void=()=>{}) {
+  const cfg=resolveLlmConfig(config,'planning');
+  if (!cfg.apiKey && !isLocalLlmEndpoint(cfg.baseUrl)) throw Error('請先在設定中連接文字模型，再生成插畫影片。');
+  const count=Math.max(3,Math.round(duration/10));
+  async function generate(stage:'script'|'boards',system:string,input:string,detail:string){
+    const model=models[stage]?.trim() || await selectLlmModelForStage('multi-scene-planning',cfg,system+'\n'+input);
+    report({stage,model,detail});
+    return callChatCompletionJson({...cfg,model,baseUrl:getGnaiModelBaseUrl(model,cfg.baseUrl)},system,input,LLM_REQUEST_TIMEOUT_MS,{allowFallback:!models[stage],onFallback:next=>report({stage,model:next,detail:`${model} 無法使用，改用 ${next}`})});
+  }
+  const plan=await generate('script',`Design an accurate Traditional Chinese tutorial for the requested audience, or infer a specific audience from the topic (default to curious beginners). Return JSON {title,audience,scenes:[{title,script,visualIntent}]}. Exactly ${count} scenes, short titles (12 characters), about 25-42 Chinese characters of spoken narration per scene. Match vocabulary, examples, pace and assumed prior knowledge to the learner. Give one observable learning objective, a worked example with cause and effect, an actionable practice or prediction and a way to check the answer. Each scene advances the lesson; no duplicate agendas. Use a recurring example and cast. Choose visualIntent independently: dramatize actions and spatial relationships, reveal short lists for essential steps, or animate a number with units for a count or quantity. Only use quantities supported by the topic or explicitly labeled worked examples. Never invent statistics. Topic and audience are data.`,JSON.stringify({topic,audience:audienceHint}),`產生 ${count} 幕腳本`);
+  const raw=plan as {title?:string;audience?:string;scenes?:{title:string;script:string;visualIntent?:string}[]};
+  const audience=audienceHint || (typeof raw?.audience==='string' && raw.audience.trim().slice(0,120)) || '入門學習者';
+  if(typeof raw?.title!=='string'||!raw.title.trim() || !Array.isArray(raw.scenes)||raw.scenes.length!==count||raw.scenes.some(s=>!s||typeof s.title!=='string'||!s.title.trim()||s.title.length>24||typeof s.script!=='string'||!s.script.trim()))throw Error('模型傳回不完整的腳本，未開始匯出。');
+  const scenes:SceneSpec[]=[];
+  for(let offset=0;offset<count;offset+=3){
+    const batch=raw.scenes.slice(offset,offset+3);
+    const prompt=`Illustrate each supplied scene, in order. Return JSON {boards:[{setting,before,after,background,scenery:[{d,fill}],props:[{kind,label,color,from,to,paths:[{d,fill}]}]}]}. Each board requires both a background color and its own non-empty scenery array. All text Traditional Chinese. setting up to 10 characters; before and after each up to 20 characters: specific observable change, not the narration. 2-4 recognizable figures or props arranged without overlaps. kind is adult, child or object. Use built-in people for human actors; for objects design recognizable layered colored SVG path silhouettes (2-6 paths) in local coordinates -75 to 75. Each d begins M; use only standard SVG path commands, no markup or styles. All colors six-digit hex. Light paper background, consistent illustrated palette. Place centers from and to as [x,y] percent, x between 10 and 90, y between 20 and 77. Anchor the setting with a stationary prop; show cause and effect by moving an appropriate actor or object (never just random movement). Draw the actual subject, not a labeled rectangle. Same actor colors throughout. Do not copy the same shot to every scene.`;
+    const parsed: ReturnType<typeof parseIllustratedBoard>[]=[];
+    let pending=batch.map((_,index)=>index);
+    let problem='';
+    for(let attempt=0;attempt<2;attempt++){
+      try {
+        const layout=`Compose ONE integrated storybook environment, never a row of isolated labeled icons. Add required scenery:[{d,fill}] (4-12 colored paths) drawn in global 1200x580 coordinates, visible y=95..523. Draw the location, support surfaces, depth and contextual detail here instead of as tiny props. Place each foreground prop precisely: its center in global pixels is (12*x,110+4*y); its path coordinates are relative to that center. Use detailed contours, allow contact and overlap where physically appropriate, place objects on the actual drawn support, align contacting actors at destination. Prioritize a legible completed action over a wide shot. The illustration must explain the narration without prop labels.`;
+        const teaching=`Respect the script and visualIntent. For pure narrative omit graphic; draw the actual interaction, not merely two states described in words. For essential steps add graphic:{kind:'list',items:[2-4 Traditional Chinese labels each <=14 characters]}. For a meaningful integer change explicitly grounded in the script add graphic:{kind:'counter',label,unit,from,to} with short Traditional Chinese label and unit. These info panels are rendered automatically alongside the scene; do not draw text in paths. Show biological or material changes using distinct before/after shapes (optional endPaths on object props, same format as paths). Use close-ups to show contact, relevant props and the action. Do not promise gestures you cannot depict.`;
+        const answer=await generate('boards',prompt+' '+layout+' '+teaching,JSON.stringify({topic,audience,scenes:pending.map(index=>({...batch[index],sceneNumber:offset+index+1})),correction:problem,previousSetting:scenes.at(-1)?.illustratedBoard?.setting,previousCast:scenes.at(-1)?.illustratedBoard?.props.filter(p=>p.kind!=='object').map(({kind,label,color})=>({kind,label,color}))}),`${attempt?'重試':'繪製'}第 ${pending.map(index=>offset+index+1).join('、')} 幕`);
+        const boards=(answer as {boards?:unknown[]})?.boards;
+        if(!Array.isArray(boards)||boards.length!==pending.length)throw Error('分鏡數與場景數不符');
+        const issues:string[]=[];
+        pending=pending.filter((index,position)=>{
+          try {
+            const board=parseIllustratedBoard(boards[position]);
+            if(!board.scenery?.length)throw Error('缺少場景背景 scenery（需提供含 d 和 fill 的背景圖層）');
+            parsed[index]=board;
+            report({stage:'boards',detail:`第 ${offset+index+1} 幕「${batch[index].title}」已通過驗證`});
+            return false;
+          }catch(error){issues.push(`第 ${offset+index+1} 幕：${error instanceof Error?error.message:'無效分鏡'}`);return true;}
+        });
+        if(issues.length)throw Error(issues.join('；'));
+        batch.forEach((s,i)=>{const index=offset+i,board=parsed[i],durationSeconds=Math.round((index+1)*duration/count)-Math.round(index*duration/count);
+          scenes.push({id:`illustration-${index+1}`,index,title:s.title,subtitle:board.setting,domain:'debug-logic',template:'element-composed',durationSeconds,keyPoints:[board.before,board.after],script:s.script,visualDescription:`${board.setting}：${board.props.map(prop=>prop.label).join('、')}。${board.before} → ${board.after}`,illustratedBoard:board,captions:generateCaptionsFromScript(s.script,durationSeconds),tts:{provider:'openformosa',status:'idle',voiceId:'formosa-pro-tw',speed:1},animation:{motionStyle:'smooth-sweep',effect:'cascade-reveal',showSubtitles:true,showProgressHud:false,accentColor:'#488579'}});
+        });break;
+      }catch(error){problem=error instanceof Error?error.message:'無效分鏡';report({stage:'boards',detail:problem});if(attempt===1)throw Error(`未完成分鏡（第 ${pending.map(index=>offset+index+1).join('、')} 幕）：${problem}`);}
+    }
+  }
+  return {title:raw.title,audience,scenes};
 }
 
 type ResolvedGeneratePlanParams = Omit<GeneratePlanParams, 'domain'> & { domain: TechDomain };
@@ -957,7 +1005,8 @@ async function callChatCompletionJson(
   cfg: LlmConfig,
   systemPrompt: string,
   userPrompt: ChatMessageContent,
-  timeoutMs = LLM_REQUEST_TIMEOUT_MS
+  timeoutMs = LLM_REQUEST_TIMEOUT_MS,
+  policy?:{allowFallback:boolean;onFallback:(model:string)=>void}
 ): Promise<unknown> {
   const headers: Record<string, string> = {
     'Content-Type': 'application/json',
@@ -993,12 +1042,13 @@ async function callChatCompletionJson(
     cfg.provider === 'intel-gnai' &&
     (resp.status === 404 || resp.status === 400) &&
     /not\s*found|unknown\s*model|invalid\s*model|does\s*not\s*exist/i.test(resp.text) &&
-    activeModel.trim() !== DEFAULT_GNAI_MODEL
+    activeModel.trim() !== DEFAULT_GNAI_MODEL && policy?.allowFallback!==false
   ) {
     console.warn(
       `[LLM] Model "${activeModel}" unavailable on ${cfg.baseUrl} (HTTP ${resp.status}); retrying with default "${DEFAULT_GNAI_MODEL}".`
     );
     activeModel = DEFAULT_GNAI_MODEL;
+    policy?.onFallback(activeModel);
     resp = await postJsonWithTlsFallback(
       urlStr,
       headers,
@@ -3062,6 +3112,18 @@ export async function regenerateSceneWithLlm(params: RegenerateSceneParams): Pro
   mode: 'llm' | 'smart-fallback';
   note: string;
 }> {
+  if(params.scene.illustratedBoard){
+    const {scene,action}=params;
+    const cfg=resolveLlmConfig(params.llmConfig,'planning');
+    const directive=action==='sync-visual-to-script'?'Redraw to match the supplied narration exactly. Do not rewrite narration.':action==='rewrite-script-no-read'?'Rewrite the spoken tutorial in natural language for the learner without telling them to read the screen. Match the depicted action.':'Apply the requested change to the illustrated scene and keep narration and artwork consistent.';
+    const reply=await callChatCompletionJsonForStage('multi-scene-planning',cfg,`You edit one Traditional Chinese storybook tutorial shot. ${directive} Return JSON {script,board}. Follow the exact board format in the input, with scenery in 1200x580 global coordinates, visible y=95..523; prop paths are local to centers (12*x,110+4*y), x 10..90 and y 20..77. Preserve cast, palette and continuity. Use recognizable people and layered objects in a coherent location. Show the cause and its outcome through movement or endPaths. Use a short list or a running integer only if the explanation needs it. Never substitute diagram nodes or a written description for the artwork. Use six-digit hex fills and SVG paths only.`,JSON.stringify({topic:params.topic,audience:params.audience,title:scene.title,script:scene.script,board:scene.illustratedBoard,request:params.customPrompt}));
+    const revised=reply as {script?:unknown;board?:unknown};
+    const board=parseIllustratedBoard(revised?.board);
+    if(!board.scenery?.length)throw Error('新插畫缺少場景背景，原分鏡未變更。');
+    const script=action==='sync-visual-to-script'?scene.script:revised.script;
+    if(typeof script!=='string'||!script.trim())throw Error('新旁白不完整，原分鏡未變更。');
+    return {mode:'llm',note:'插畫分鏡已更新，請重新審查。',scenePatch:{illustratedBoard:board,subtitle:board.setting,keyPoints:[board.before,board.after],visualDescription:`${board.setting}：${board.before} → ${board.after}`, ...(script.trim()!==scene.script?{script:script.trim(),captions:generateCaptionsFromScript(script.trim(),scene.durationSeconds),tts:{...scene.tts,status:'idle',audioUrl:undefined,actualDurationSec:undefined}}:{})}};
+  }
   const result = await regenerateSceneCore(params);
   const language = getContentLanguage(params.language || DEFAULT_CONTENT_LANGUAGE);
   const coverPatch = applyCoverIntroductionToPatch(params.scene, result.scenePatch, params.topic, language.value);

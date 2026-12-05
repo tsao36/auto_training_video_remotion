@@ -588,6 +588,7 @@ export interface SceneReviewState {
 }
 
 export interface SceneSpec {
+  illustratedBoard?: import('../utils/illustratedBoard').IllustratedBoard;
   id: string;
   index: number;
   title: string;
@@ -692,6 +693,7 @@ export interface ProductionReviewState {
 }
 
 export interface TrainingProject {
+  illustratedReview?: {audience:string; approvedRevision?:string; stageModels?:import('../utils/illustratedStages').StageModels; events?:import('../utils/illustratedStages').StageEvent[]};
   id: string;
   title: string;
   subtitle: string;

@@ -1,3 +1,4 @@
+import {illustratedRevision} from '../src/utils/illustratedReview';
 import cors from 'cors';
 import express from 'express';
 import crypto from 'node:crypto';
@@ -15,6 +16,7 @@ import { parseSrt } from '@remotion/captions';
 import { getAudioDurationSec } from './audioDuration';
 import {
   generateVideoPlanWithLlm,
+  generateIllustratedPlan,
   getEnvLlmStatus,
   isChildAudience,
   regenerateSceneWithLlm,
@@ -619,6 +621,22 @@ app.post('/api/music/upload', upload.single('file'), (req, res) => {
 });
 
 // LLM Auto-Generate full video script + matching Remotion graphics & effects
+app.post('/api/llm/illustrated-plan', async (req,res)=>{
+  const topic=typeof req.body.topic==='string'?req.body.topic.trim():'';
+  const duration=Number(req.body.durationSeconds??300);
+  if(topic.length<2||topic.length>240||![30,60,300].includes(duration)){res.status(400).json({error:'主題需為 2–240 字，時長請選 30、60 或 300 秒。'});return;}
+  const audience=req.body.audience??'';
+  if(typeof audience!=='string'||audience.length>120){res.status(400).json({error:'目標觀眾限 120 字。'});return;}
+  const models=req.body.stageModels??{};
+  if(typeof models!=='object'||Array.isArray(models)||Object.values(models).some(model=>typeof model!=='string'||model.length>150)){res.status(400).json({error:'階段模型名稱無效'});return;}
+  const stream=req.get('Accept')==='application/x-ndjson';
+  const emit=(event:unknown)=>{if(stream&&!res.destroyed)res.write(JSON.stringify(event)+'\n');};
+  if(stream){res.set({'Content-Type':'application/x-ndjson; charset=utf-8','Cache-Control':'no-store','X-Accel-Buffering':'no'});res.flushHeaders();}
+  try {
+    const plan=await generateIllustratedPlan(topic,duration,req.body.llmConfig,audience.trim(),models,event=>emit({type:'stage',event}));
+    if(stream){emit({type:'result',plan});res.end();}else res.json(plan);
+  }catch(error){const message=error instanceof Error?error.message:'插畫分鏡生成失敗';if(stream){emit({type:'error',error:message});res.end();}else res.status(422).json({error:message});}
+});
 app.post('/api/llm/generate-plan', async (req, res) => {
   try {
     const {
@@ -1807,6 +1825,16 @@ app.post('/api/render', async (req, res) => {
       project?: TrainingProject;
     };
 
+    if(!Array.isArray(scenes)||!scenes.length || (previewOnlySceneIndex!==undefined && (!Number.isInteger(previewOnlySceneIndex)||!scenes[previewOnlySceneIndex]))) {
+      res.status(400).json({error:'場景或預覽幕次無效。'});
+      return;
+    }
+    if (previewOnlySceneIndex === undefined && (project?.illustratedReview || scenes.some(scene=>scene.illustratedBoard))) {
+      if (!project?.illustratedReview?.approvedRevision || project.illustratedReview.approvedRevision !== await illustratedRevision({...project,title:projectTitle,scenes})) {
+        res.status(409).json({error:'請先檢視並核准目前版本的分鏡圖。'});
+        return;
+      }
+    }
     const jobId = `render-${Date.now()}`;
     const { cancelSignal, cancel } = makeCancelSignal();
     renderJobs.set(jobId, { id: jobId, status: 'bundling', progress: 0, cancel });

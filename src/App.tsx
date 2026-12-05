@@ -1,3 +1,6 @@
+import {IllustratedReviewDialog} from './components/IllustratedReviewDialog';
+import {readIllustratedPlan,type StageEvent} from './utils/illustratedStages';
+import {illustratedRevision} from './utils/illustratedReview';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Player, PlayerRef } from '@remotion/player';
 import {
@@ -37,7 +40,6 @@ import { VideoPlayerMode } from './components/VideoPlayerMode';
 import { AiPipelineReviewModal } from './components/AiPipelineReviewModal';
 import { PreviewStillsState, QualityPreviewModal } from './components/QualityPreviewModal';
 import { ScriptReviewModal } from './components/ScriptReviewModal';
-import { SourceWizardModal } from './components/SourceWizardModal';
 import { TechnicalTermsWhitelistModal } from './components/TechnicalTermsWhitelistModal';
 import { TtsProgressPanel } from './components/TtsProgressPanel';
 import { RecordedVoiceSubmission, VoiceRecorderModal } from './components/VoiceRecorderModal';
@@ -118,8 +120,8 @@ export function App() {
   const [view, setView] = useState<'dashboard' | 'editor' | 'player'>('dashboard');
   const [playerInitialProjectId, setPlayerInitialProjectId] = useState<string | null>(null);
   const [inspectorTab, setInspectorTab] = useState<InspectorTab>('script-tts');
-  const [isWizardOpen, setIsWizardOpen] = useState(false);
   const [isScriptReviewOpen, setIsScriptReviewOpen] = useState(false);
+  const [illustratedReviewOpen,setIllustratedReviewOpen]=useState(false);
   const [isAiPipelineOpen, setIsAiPipelineOpen] = useState(false);
   const [isTechnicalTermsOpen, setIsTechnicalTermsOpen] = useState(false);
   const [pendingTechnicalTermsAction, setPendingTechnicalTermsAction] = useState<PendingTechnicalTermsAction | null>(null);
@@ -1398,7 +1400,12 @@ export function App() {
     }
   };
 
-  const requestRender = (previewOnlySceneIndex?: number) => {
+  const requestRender = async (previewOnlySceneIndex?: number) => {
+    if(previewOnlySceneIndex===undefined && (project.illustratedReview||project.scenes.some(scene=>scene.illustratedBoard))){
+      if(project.illustratedReview?.approvedRevision===await illustratedRevision(project))await executeRender(undefined,project);
+      else setIllustratedReviewOpen(true);
+      return;
+    }
     if (previewOnlySceneIndex === undefined) {
       if (!sceneStageReady(project, 'script')) {
         setAiNotice('完整輸出前需完成每幕腳本審核。');
@@ -1527,22 +1534,6 @@ export function App() {
     void fetchSavedProjects();
   };
 
-  const wizardModal = (
-    <SourceWizardModal
-      isOpen={isWizardOpen}
-      onClose={() => setIsWizardOpen(false)}
-      initialLlmConfig={project.llmConfig}
-      onProjectCreated={async (created, notice) => {
-        const newProj = applyTtsSettings(created, loadTtsSettings(), { preserveCustomVoice: true });
-        await saveProjectToDisk(newProj, false, true);
-        setProject(newProj);
-        setSelectedSceneIdx(0);
-        if (notice) setAiNotice(notice);
-        playerRef.current?.seekTo(0);
-        setView('editor');
-      }}
-    />
-  );
 
   if (view === 'dashboard') {
     return (
@@ -1554,7 +1545,20 @@ export function App() {
           onOpenProject={handleSelectSavedProject}
           onOpenPlayer={(projectId) => void openPlayerMode(projectId)}
           onDeleteProject={handleDeleteSavedProject}
-          onCreateWithAi={() => setIsWizardOpen(true)}
+          onIllustrate={async (topic,durationSeconds,audience,stageModels,onStage)=>{
+            if(renderState.active)throw Error('已有影片正在輸出，請等待完成。');
+            const events:StageEvent[]=[];
+            const response=await fetch('/api/llm/illustrated-plan',{method:'POST',headers:{'Content-Type':'application/json',Accept:'application/x-ndjson'},body:JSON.stringify({topic,durationSeconds,audience,stageModels,llmConfig:project.llmConfig})});
+            const plan=await readIllustratedPlan(response,event=>{events.push(event);onStage(event);});
+            if(!Array.isArray(plan.scenes)||!plan.scenes.length||plan.scenes.some((scene:TrainingProject['scenes'][number])=>!scene?.illustratedBoard?.scenery?.length||!scene.illustratedBoard.props?.length))throw Error('插畫分鏡不完整，未建立專案。請重新生成。');
+            const draft=applyTtsSettings(createEmptyProject('debug-logic'),loadTtsSettings(),{preserveCustomVoice:true});
+            const illustrated:TrainingProject={...draft,title:plan.title,topic,subtitle:topic,illustratedReview:{audience:plan.audience,stageModels,events},brief:{audience:plan.audience,objective:topic,sourceUrls:[]},scenes:plan.scenes,targetDurationSeconds:durationSeconds,ttsDeferred:true};
+            const report=evaluateProjectQuality(illustrated,{requireAudio:false});
+            if(report.errorCount)throw Error(report.issues.filter(issue=>issue.level==='error').map(issue=>issue.message).join('；'));
+            await saveProjectToDisk(illustrated,false,true);
+            setProject(illustrated);setSelectedSceneIdx(0);setView('editor');
+            setIllustratedReviewOpen(true);
+          }}
           onImportPackage={importProjectPackage}
         />
         {aiNotice && (
@@ -1572,7 +1576,6 @@ export function App() {
             </button>
           </div>
         )}
-        {wizardModal}
       </>
     );
   }
@@ -1723,13 +1726,6 @@ export function App() {
             全片比喻審核
           </button>
 
-          <button
-            onClick={() => setIsWizardOpen(true)}
-            className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs font-semibold text-slate-200 flex items-center gap-1.5 transition"
-          >
-            <Wand2 className="w-3.5 h-3.5 text-cyan-400" />
-            AI 主題生成 / 匯入
-          </button>
 
           <button
             type="button"
@@ -1775,6 +1771,7 @@ export function App() {
             <FileText className="w-3.5 h-3.5 text-cyan-400" />
             檢視腳本
           </button>
+          {(project.illustratedReview||project.scenes.some(scene=>scene.illustratedBoard)) && <button type="button" disabled={renderState.active} onClick={()=>setIllustratedReviewOpen(true)} className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs font-semibold text-slate-200 flex items-center gap-1.5 disabled:opacity-50"><Film className="w-3.5 h-3.5 text-cyan-400"/>審查分鏡圖</button>}
 
           <button
             onClick={synthesizeAllScenes}
@@ -3543,6 +3540,14 @@ export function App() {
         onApprove={approveTechnicalTerms}
       />
 
+      {illustratedReviewOpen && <IllustratedReviewDialog project={project} onClose={()=>setIllustratedReviewOpen(false)} onApprove={async()=>{
+        const report=evaluateProjectQuality(project,{requireAudio:false});
+        if(report.errorCount)throw Error(report.issues.filter(issue=>issue.level==='error').map(issue=>issue.message).join('；'));
+        const approved={...project,illustratedReview:{...project.illustratedReview,audience:project.illustratedReview?.audience||project.brief?.audience||'入門學習者'}};
+        const current={...approved,illustratedReview:{...approved.illustratedReview,approvedRevision:await illustratedRevision(approved)}};
+        await saveProjectToDisk(current,false,true);
+        setProject(current);setIllustratedReviewOpen(false);setAiNotice('全部分鏡已核准。可按輸出影片開始渲染。');
+      }}/>}
       <ScriptReviewModal
         isOpen={isScriptReviewOpen}
         onClose={() => setIsScriptReviewOpen(false)}
@@ -3561,7 +3566,6 @@ export function App() {
         }}
       />
 
-      {wizardModal}
     </div>
   );
 }
