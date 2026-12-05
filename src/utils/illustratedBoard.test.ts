@@ -1,5 +1,5 @@
 import {describe, expect, it} from 'vitest';
-import {parseIllustratedBoard} from './illustratedBoard';
+import {diagnoseIllustratedBoard,parseIllustratedBoard} from './illustratedBoard';
 import {illustratedRevision} from './illustratedReview';
 import {createEmptyProject} from './planGenerator';
 
@@ -8,6 +8,21 @@ const prop = {kind:'object', label:'葉片', color:'#557744', from:[35,40], to:[
 const board = {setting:'窗台', before:'葉片懸在空中', after:'葉片落在土上', background:'#eeeedd', scenery:[shape], props:[prop]};
 
 describe('parseIllustratedBoard', () => {
+  it('returns the exact rejected list item and a 14-character fix plan',()=>{
+    const text='一個長度剛好超過限制的項目內容';
+    const invalid={...board,graphic:{kind:'list',items:['正確','保留這個重點內容嗎？',text,'結尾']}};
+    let error:unknown;
+    try{parseIllustratedBoard(invalid);}catch(cause){error=cause;}
+    const diagnosis=diagnoseIllustratedBoard(invalid,error);
+    expect(diagnosis.field).toBe('graphic.items[2]');
+    expect(diagnosis.rejectedValue).toBe(text);
+    expect(diagnosis.fixPlan[0]).toContain('14 個字以內');
+    expect(diagnosis.fixPlan[0]).toContain(`${text.length} 字`);
+  });
+  it('locates malformed end frames and missing script-board text',()=>{
+    expect(()=>parseIllustratedBoard({...board,props:[{...prop,endPaths:['bad']}]})).toThrow('props[0].endPaths[0]');
+    expect(()=>parseIllustratedBoard({...board,before:''})).toThrow('before：');
+  });
   it('keeps on-canvas endpoints inside the visible prop area',()=>{
     const result=parseIllustratedBoard({...board,props:[{...prop,from:[7,15],to:[94,80]}]});
     expect(result.props[0].from).toEqual([10,20]);

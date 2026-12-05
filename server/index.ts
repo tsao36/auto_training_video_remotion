@@ -15,6 +15,7 @@ import { makeCancelSignal, renderMedia, renderStill, selectComposition } from '@
 import { parseSrt } from '@remotion/captions';
 import { getAudioDurationSec } from './audioDuration';
 import {
+  compareSceneSnapshotWithLlm,
   generateVideoPlanWithLlm,
   generateIllustratedPlan,
   getEnvLlmStatus,
@@ -23,7 +24,7 @@ import {
   reviewProjectMetaphorsWithLlm,
 } from './llmGenerator';
 import { loadLocalEnv } from './loadEnv';
-import { inspectRenderedMedia } from './mediaQa';
+import { combineMediaQa, inspectRenderedMedia, inspectSceneVisuals } from './mediaQa';
 import { generateAlignedCaptions } from './captionAlignment';
 import { parsePptxBuffer } from './pptxParser';
 import { enrichScenesWithOnlineImages } from './onlineImageSearch';
@@ -633,7 +634,7 @@ app.post('/api/llm/illustrated-plan', async (req,res)=>{
   const emit=(event:unknown)=>{if(stream&&!res.destroyed)res.write(JSON.stringify(event)+'\n');};
   if(stream){res.set({'Content-Type':'application/x-ndjson; charset=utf-8','Cache-Control':'no-store','X-Accel-Buffering':'no'});res.flushHeaders();}
   try {
-    const plan=await generateIllustratedPlan(topic,duration,req.body.llmConfig,audience.trim(),models,event=>emit({type:'stage',event}));
+    const plan=await generateIllustratedPlan(topic,duration,req.body.llmConfig,audience.trim(),models,event=>emit({type:'stage',event}),req.body.resume,req.body.redraw);
     if(stream){emit({type:'result',plan});res.end();}else res.json(plan);
   }catch(error){const message=error instanceof Error?error.message:'插畫分鏡生成失敗';if(stream){emit({type:'error',error:message});res.end();}else res.status(422).json({error:message});}
 });
@@ -712,7 +713,7 @@ app.post('/api/llm/generate-plan', async (req, res) => {
 // LLM Edit Logic: sync Remotion graphics/effects to edited script, or rewrite script without reading graphic
 app.post('/api/llm/regenerate-scene', async (req, res) => {
   try {
-    const { topic, scene, action, customPrompt, language, odmMode, llmConfig, rawText, allScenes, audience } = req.body;
+    const { topic, scene, action, customPrompt, language, odmMode, scene3dMode, llmConfig, rawText, allScenes, audience } = req.body;
     if (!scene) {
       res.status(400).json({ error: 'Missing scene payload' });
       return;
@@ -725,6 +726,7 @@ app.post('/api/llm/regenerate-scene', async (req, res) => {
       rawText,
       language: getContentLanguage(language || DEFAULT_CONTENT_LANGUAGE).value,
       odmMode: Boolean(odmMode),
+      scene3dMode: scene3dMode === 'blender-models' ? 'blender-models' : 'procedural',
       llmConfig,
       allScenes: Array.isArray(allScenes) ? allScenes : undefined,
       audience: typeof audience === 'string' ? audience : undefined,
@@ -1891,12 +1893,36 @@ app.post('/api/render', async (req, res) => {
           },
         });
 
-        // Post-render audio QA verification
+        // Post-render audio + per-scene visual QA verification
         renderJobs.set(jobId, { id: jobId, status: 'qa', progress: 97 });
         const expectAudio = Boolean(project?.backgroundMusic?.url) || selectedScenes.some(
           (s) => Boolean(s?.tts?.audioUrl && s?.tts?.status === 'ready')
         );
-        const mediaQa = inspectRenderedMedia(outputLocation, { expectAudio });
+        const audioQa = inspectRenderedMedia(outputLocation, { expectAudio });
+        const visualQa = await inspectSceneVisuals({
+          scenes: selectedScenes,
+          snapshotDirectory: path.join(OUTPUT_DIR, 'qa', jobId),
+          snapshotUrlBase: `/output/qa/${jobId}`,
+          captureSnapshot: async (task, imagePath) => {
+            await renderStill({
+              composition,
+              serveUrl: bundleLocation,
+              output: imagePath,
+              frame: Math.min(composition.durationInFrames - 1, task.frame),
+              inputProps,
+              imageFormat: 'png',
+              ...(REMOTION_BROWSER_EXECUTABLE ? { browserExecutable: REMOTION_BROWSER_EXECUTABLE } : {}),
+            });
+          },
+          evaluateSnapshot: (task, imagePath) => compareSceneSnapshotWithLlm({
+            imagePath,
+            visualDescription: task.visualDescription,
+            sceneTitle: task.title,
+            sceneScript: task.script,
+            llmConfig: project?.llmConfig,
+          }),
+        });
+        const mediaQa = combineMediaQa(audioQa, visualQa);
 
         const outputUrl = `/output/${outFile}`;
         if (project?.id) {

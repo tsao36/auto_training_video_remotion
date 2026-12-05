@@ -1,8 +1,20 @@
 import type {SceneSpec} from '../types/training';
+import type {IllustratedBoard} from './illustratedBoard';
 
 export type StageModels = Partial<Record<'script'|'boards',string>>;
-export type StageEvent = {stage:'script'|'boards';detail:string;model?:string};
+type ScriptScene = {title:string;script:string;visualIntent?:string};
+export type ScriptPreview = {title:string;audience:string;scenes:ScriptScene[]};
+export type SceneCheckpoint = {script:ScriptPreview;boards:Record<number,IllustratedBoard>};
+export type StageEvent = {stage:'script'|'boards';detail:string;model?:string;scriptPreview?:ScriptPreview;sceneNumbers?:number[];state?:'drawing'|'retrying'|'passed'|'error';board?:IllustratedBoard;sample?:string;rawBoard?:unknown;field?:string;rejectedValue?:unknown;fixPlan?:string[]};
 type Plan = {title:string;audience:string;scenes:SceneSpec[]};
+
+export function sceneCheckpoint(events:StageEvent[]):SceneCheckpoint|undefined {
+  const script=events.find(event=>event.scriptPreview)?.scriptPreview;
+  if(!script)return;
+  const boards:SceneCheckpoint['boards']={};
+  for(const event of events)if(event.board&&event.sceneNumbers?.length===1)boards[event.sceneNumbers[0]]=event.board;
+  return {script,boards};
+}
 
 export async function readIllustratedPlan(response:Response, report:(event:StageEvent)=>void):Promise<Plan> {
   if(!response.ok)throw Error((await response.json()).error || `HTTP ${response.status}`);

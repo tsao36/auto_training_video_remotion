@@ -95,6 +95,26 @@ describe('llmGenerator', () => {
     restoreLlmEnv();
   });
 
+  it.each([true,false])('reports script field and count errors and bounds repair (success=%s)',async success=>{
+    clearLlmEnv();
+    const invalid={title:' ',scenes:[{title:'字'.repeat(25),script:' '}]};
+    const scenes=['開始','示範','總結'].map(title=>({title,script:`觀察${title}`}));
+    const board={setting:'桌前',before:'放下',after:'拿起',background:'#dddddd',scenery:[{d:'M0 0L10 0Z',fill:'#555555'}],props:[{kind:'adult',label:'老師',color:'#557744',from:[30,30],to:[60,65]}]};
+    const replies=[invalid,success?{title:'示範',scenes}:invalid,{boards:[board,board,board]}];
+    const fetchMock=vi.fn(async (_url:unknown,_init:RequestInit)=>new Response(JSON.stringify({choices:[{message:{content:JSON.stringify(replies.shift())}}]})));
+    vi.stubGlobal('fetch',fetchMock);
+    const report=vi.fn();
+    const result=generateIllustratedPlan('示範',30,{provider:'openai-compatible',baseUrl:'http://localhost:1234/v1',model:'test'},'',{},report);
+    if(success)expect((await result).scenes.map(scene=>scene.script)).toEqual(scenes.map(scene=>scene.script));
+    else await expect(result).rejects.toThrow('第 1 幕 script（旁白）缺少或空白');
+    expect(fetchMock).toHaveBeenCalledTimes(success?3:2);
+    const repair=JSON.parse(JSON.parse(String(fetchMock.mock.calls[1][1].body)).messages.at(-1).content);
+    expect(repair.previous).toEqual(invalid);
+    for(const issue of ['影片標題','需要 3 幕，收到 1 幕','第 1 幕 title 超過 24 字','第 1 幕 script'])expect(repair.issues).toContain(issue);
+    expect(report).toHaveBeenCalledWith({stage:'script',state:'error',detail:repair.issues});
+    expect(report.mock.calls.filter(([event])=>event.scriptPreview)).toHaveLength(success?1:0);
+  });
+
   it('retries malformed illustrations without duplicating scenes or losing captions', async () => {
     clearLlmEnv();
     const shape = {d:'M0 0L40 10L0 20Z',fill:'#778899'};
@@ -121,7 +141,20 @@ describe('llmGenerator', () => {
     const progress=vi.fn();
     const plan=await generateIllustratedPlan('教室',60,{provider:'openai-compatible',baseUrl:'http://localhost:1234/v1',model:'test'},'',{script:'script-model',boards:'board-model'},progress);
     expect(fetchMock.mock.calls.map(call=>JSON.parse(String(call[1].body)).model)).toEqual(['script-model','board-model','board-model','board-model']);
-    expect(progress).toHaveBeenCalledWith({stage:'boards',detail:'重試第 5 幕',model:'board-model'});
+    expect(progress).toHaveBeenCalledWith({stage:'boards',detail:'重試第 5 幕',model:'board-model',state:'retrying',sceneNumbers:[5]});
+    const script=progress.mock.calls.find(([event])=>event.scriptPreview)?.[0].scriptPreview;
+    const saved=Object.fromEntries(progress.mock.calls.filter(([event])=>event.board&&event.sceneNumbers[0]!==5).map(([event])=>[event.sceneNumbers[0],event.board]));
+    replies.push({boards:[boards[4]]});
+    const resumed=await generateIllustratedPlan('教室',60,{provider:'openai-compatible',baseUrl:'http://localhost:1234/v1',model:'test'},'',{},()=>{},{script,boards:saved});
+    expect(fetchMock).toHaveBeenCalledTimes(5);
+    expect(resumed.scenes).toEqual(plan.scenes);
+    replies.push({boards:[boards[4]]});
+    const redraw=await generateIllustratedPlan('教室',60,{provider:'openai-compatible',baseUrl:'http://localhost:1234/v1',model:'test'},'',{},()=>{},{script,boards:{1:saved[1]}},{sceneNumber:5,correction:'缺少背景'});
+    expect(redraw.scenes.map(scene=>scene.index)).toEqual([4]);
+    expect(fetchMock).toHaveBeenCalledTimes(6);
+    const targeted=JSON.parse(JSON.parse(String(fetchMock.mock.calls[5][1].body)).messages.at(-1).content);
+    expect(targeted.scenes.map((scene:{sceneNumber:number})=>scene.sceneNumber)).toEqual([5]);
+    expect(targeted.correction).toBe('缺少背景');
     const messages=JSON.parse(String(fetchMock.mock.calls[3][1].body)).messages;
     expect(JSON.parse(messages.at(-1).content).scenes.map((scene:{sceneNumber:number})=>scene.sceneNumber)).toEqual([5]);
     expect(plan.scenes.map(scene=>scene.illustratedBoard?.setting)).toEqual(titles);
@@ -898,6 +931,7 @@ describe('llmGenerator', () => {
     });
     const scenes: Payload[] = [
       scene('無線小偵探', 'title-hero', '人走過客廳，沒留下腳印。'),
+      scene('本課學習重點', 'element-composed', '這部影片你將學到三件事：第一，看見變化；第二，猜得更準；第三，安心使用。'),
       scene('關燈也知道？', 'element-composed', '這部影片你會學三件事：怎麼察覺、怎麼少猜錯、怎麼安心用。關了燈，怎麼知道有人走過？'),
       ...['看見變化', '猜得更準', '安心使用'].map((title) =>
         scene(title, 'chapter-divider', `進入${title}。`)

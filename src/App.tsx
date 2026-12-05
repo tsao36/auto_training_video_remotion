@@ -1,5 +1,5 @@
 import {IllustratedReviewDialog} from './components/IllustratedReviewDialog';
-import {readIllustratedPlan,type StageEvent} from './utils/illustratedStages';
+import {readIllustratedPlan,sceneCheckpoint,type StageEvent} from './utils/illustratedStages';
 import {illustratedRevision} from './utils/illustratedReview';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Player, PlayerRef } from '@remotion/player';
@@ -1349,6 +1349,7 @@ export function App() {
       const timer = setInterval(async () => {
         try {
           const poll = await fetch(`/api/render/${jobId}`);
+          if (!poll.ok) throw new Error('無法取得輸出進度');
           const job = await poll.json();
           if (job.cancelled) {
             clearInterval(timer);
@@ -1545,14 +1546,16 @@ export function App() {
           onOpenProject={handleSelectSavedProject}
           onOpenPlayer={(projectId) => void openPlayerMode(projectId)}
           onDeleteProject={handleDeleteSavedProject}
-          onIllustrate={async (topic,durationSeconds,audience,stageModels,onStage)=>{
+          onIllustrate={async (topic,durationSeconds,audience,stageModels,onStage,history,sceneNumber)=>{
             if(renderState.active)throw Error('已有影片正在輸出，請等待完成。');
-            const events:StageEvent[]=[];
-            const response=await fetch('/api/llm/illustrated-plan',{method:'POST',headers:{'Content-Type':'application/json',Accept:'application/x-ndjson'},body:JSON.stringify({topic,durationSeconds,audience,stageModels,llmConfig:project.llmConfig})});
+            const events:StageEvent[]=[...history];
+            const redraw=sceneNumber===undefined?undefined:{sceneNumber,correction:history.filter(event=>event.state==='error'&&event.sceneNumbers?.includes(sceneNumber)).at(-1)?.detail};
+            const response=await fetch('/api/llm/illustrated-plan',{method:'POST',headers:{'Content-Type':'application/json',Accept:'application/x-ndjson'},body:JSON.stringify({topic,durationSeconds,audience,stageModels,resume:sceneCheckpoint(history),redraw,llmConfig:project.llmConfig})});
             const plan=await readIllustratedPlan(response,event=>{events.push(event);onStage(event);});
             if(!Array.isArray(plan.scenes)||!plan.scenes.length||plan.scenes.some((scene:TrainingProject['scenes'][number])=>!scene?.illustratedBoard?.scenery?.length||!scene.illustratedBoard.props?.length))throw Error('插畫分鏡不完整，未建立專案。請重新生成。');
+            if(redraw)return;
             const draft=applyTtsSettings(createEmptyProject('debug-logic'),loadTtsSettings(),{preserveCustomVoice:true});
-            const illustrated:TrainingProject={...draft,title:plan.title,topic,subtitle:topic,illustratedReview:{audience:plan.audience,stageModels,events},brief:{audience:plan.audience,objective:topic,sourceUrls:[]},scenes:plan.scenes,targetDurationSeconds:durationSeconds,ttsDeferred:true};
+            const illustrated:TrainingProject={...draft,title:plan.title,topic,subtitle:topic,illustratedReview:{audience:plan.audience,stageModels,events:events.map(({board,scriptPreview,sample,...entry})=>entry)},brief:{audience:plan.audience,objective:topic,sourceUrls:[]},scenes:plan.scenes,targetDurationSeconds:durationSeconds,ttsDeferred:true};
             const report=evaluateProjectQuality(illustrated,{requireAudio:false});
             if(report.errorCount)throw Error(report.issues.filter(issue=>issue.level==='error').map(issue=>issue.message).join('；'));
             await saveProjectToDisk(illustrated,false,true);
@@ -2002,7 +2005,7 @@ export function App() {
             <div className="flex items-center justify-between w-full gap-3 text-emerald-300">
               <div className="flex items-center gap-3 min-w-0">
                 <span className="flex items-center gap-2 font-semibold shrink-0">
-                  <CheckCircle2 className="w-4 h-4" /> Remotion MP4 輸出完成！
+                  {renderState.mediaQa?.passed === false ? <span className="text-amber-300">MP4 已產生，品質檢查未通過</span> : <><CheckCircle2 className="w-4 h-4" /> Remotion MP4 輸出完成！</>}
                 </span>
                 {renderState.mediaQa && (
                   <span
@@ -2021,7 +2024,7 @@ export function App() {
                 download
                 className="px-3 py-1 rounded bg-emerald-500 text-slate-950 font-bold hover:bg-emerald-400 transition shrink-0"
               >
-                下載 MP4 影片
+                {renderState.mediaQa?.passed === false ? '下載試看片' : '下載 MP4 影片'}
               </a>
             </div>
           )}

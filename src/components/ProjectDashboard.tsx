@@ -21,6 +21,13 @@ import { SettingsPanel } from './SettingsPanel';
 import { RemotionPlayground } from './RemotionPlayground';
 import {CHAT_MODEL_IDS} from '../utils/llmModelCatalog';
 import type {StageEvent,StageModels} from '../utils/illustratedStages';
+import {SceneCreationPreview} from './SceneCreationPreview';
+
+const creationKey='illustrated-creation-v1';
+type CreationDraft={topic:string;audience:string;seconds:number;models:StageModels;events:StageEvent[]};
+function loadCreation():CreationDraft|undefined {
+  try{const saved=JSON.parse(sessionStorage.getItem(creationKey)??'null');return Array.isArray(saved?.events)&&saved.events.some((event:StageEvent)=>event?.scriptPreview?.scenes?.length)?saved:undefined;}catch{return;}
+}
 
 interface ProjectDashboardProps {
   projects: SavedProjectSummary[];
@@ -29,7 +36,7 @@ interface ProjectDashboardProps {
   onOpenProject: (projectId: string) => Promise<void>;
   onOpenPlayer: (projectId?: string) => void;
   onDeleteProject: (projectId: string) => Promise<void>;
-  onIllustrate: (topic:string, seconds:number, audience:string, models:StageModels, report:(event:StageEvent)=>void) => Promise<void>;
+  onIllustrate: (topic:string, seconds:number, audience:string, models:StageModels, report:(event:StageEvent)=>void,history:StageEvent[],sceneNumber?:number) => Promise<void>;
   onImportPackage: (file: File) => Promise<void>;
 }
 
@@ -64,13 +71,29 @@ export const ProjectDashboard: React.FC<ProjectDashboardProps> = ({
   onImportPackage,
 }) => {
   const [query, setQuery] = useState('');
-  const [topic,setTopic]=useState('');
-  const [audience,setAudience]=useState('');
-  const [seconds,setSeconds]=useState(300);
+  const [restored]=useState(loadCreation);
+  const [topic,setTopic]=useState(restored?.topic??'');
+  const [audience,setAudience]=useState(restored?.audience??'');
+  const [seconds,setSeconds]=useState(restored?.seconds??300);
   const [drawing,setDrawing]=useState(false);
   const [drawError,setDrawError]=useState('');
-  const [models,setModels]=useState<StageModels>({});
-  const [events,setEvents]=useState<StageEvent[]>([]);
+  const [models,setModels]=useState<StageModels>(restored?.models??{});
+  const [events,setEvents]=useState<StageEvent[]>(restored?.events??[]);
+  const [storageIssue,setStorageIssue]=useState(false);
+  const resumable=events.some(event=>event.scriptPreview);
+  async function startCreation(sceneNumber?:number){
+    if(drawing||topic.trim().length<2)return;
+    const history=resumable?events:[];
+    let current=history;
+    setEvents(history);setDrawing(true);setDrawError('');
+    try{
+      await onIllustrate(topic.trim(),seconds,audience.trim(),models,event=>{
+        current=[...current,event];setEvents(current);
+        try{sessionStorage.setItem(creationKey,JSON.stringify({topic,audience,seconds,models,events:current}));setStorageIssue(false);}catch{setStorageIssue(true);}
+      },history,sceneNumber);
+      if(sceneNumber===undefined)sessionStorage.removeItem(creationKey);
+    }catch(error){setDrawError(error instanceof Error?error.message:'分鏡生成失敗');}finally{setDrawing(false);}
+  }
   const [filter, setFilter] = useState<FilterMode>('all');
   const [openingId, setOpeningId] = useState<string | null>(null);
   const [importing, setImporting] = useState(false);
@@ -160,18 +183,20 @@ export const ProjectDashboard: React.FC<ProjectDashboardProps> = ({
 
       <main className="flex-1 overflow-y-auto">
         <div className="w-full mx-auto px-6 py-8 space-y-8">
-          {tab==='projects' && <form className="flex flex-wrap items-end gap-3" onSubmit={async event=>{event.preventDefault();if(drawing||topic.trim().length<2)return;setDrawing(true);setDrawError('');setEvents([]);try{await onIllustrate(topic.trim(),seconds,audience.trim(),models,event=>setEvents(previous=>[...previous,event]));}catch(error){setDrawError(error instanceof Error?error.message:'分鏡生成失敗');}finally{setDrawing(false);}}}>
+          {tab==='projects' && <form className="flex flex-wrap items-end gap-3" onSubmit={event=>{event.preventDefault();void startCreation();}}>
             <h2 className="w-full text-lg font-semibold text-white">建立小偵探風格教學影片</h2>
-            <label className="grid flex-1 min-w-48 gap-2 text-sm font-bold text-slate-200">教學主題<input required minLength={2} maxLength={240} disabled={drawing} value={topic} onChange={event=>setTopic(event.target.value)} placeholder="輸入主題，例如：平板怎麼上網" className="rounded border border-slate-600 bg-slate-900 px-3 py-2 text-white"/></label>
+            <fieldset disabled={drawing||resumable} className="contents"><label className="grid flex-1 min-w-48 gap-2 text-sm font-bold text-slate-200">教學主題<input required minLength={2} maxLength={240} disabled={drawing} value={topic} onChange={event=>setTopic(event.target.value)} placeholder="輸入主題，例如：平板怎麼上網" className="rounded border border-slate-600 bg-slate-900 px-3 py-2 text-white"/></label>
             <label className="grid gap-2 text-xs text-slate-300">片長<select disabled={drawing} value={seconds} onChange={event=>setSeconds(Number(event.target.value))} className="rounded border border-slate-600 bg-slate-900 px-3 py-2 text-sm"><option value={30}>30 秒</option><option value={60}>1 分鐘</option><option value={300}>5 分鐘</option></select></label>
             <label className="grid gap-2 text-xs text-slate-300">目標觀眾（選填）<input value={audience} onChange={event=>setAudience(event.target.value)} maxLength={120} disabled={drawing} placeholder="由主題推定" className="rounded border border-slate-600 bg-slate-900 px-3 py-2 text-sm text-white"/></label>
-            <button disabled={drawing||topic.trim().length<2} className="flex items-center gap-2 rounded bg-cyan-400 px-4 py-2 text-sm font-bold text-slate-950 disabled:opacity-50">{drawing?<Loader2 size={16} className="animate-spin"/>:<Film size={16}/>} {drawing?'正在生成分鏡…':'生成教學分鏡'}</button>
+            </fieldset><button disabled={drawing||topic.trim().length<2} className="flex items-center gap-2 rounded bg-cyan-400 px-4 py-2 text-sm font-bold text-slate-950 disabled:opacity-50">{drawing?<Loader2 size={16} className="animate-spin"/>:<Film size={16}/>} {drawing?'生成中…':resumable?'續作未完成分鏡':'生成教學分鏡'}</button>
+            {resumable&&!drawing&&<button type="button" className="text-sm underline" onClick={()=>{if(window.confirm('清除這次腳本與分鏡進度？')){sessionStorage.removeItem(creationKey);setEvents([]);setDrawError('');setStorageIssue(false);}}}>重新開始</button>}
+            {storageIssue&&<p role="alert">分頁儲存空間不可用，進度只保留在目前畫面，請勿重新整理。</p>}
             {drawError&&<p role="alert" className="w-full text-sm text-red-300">{drawError}</p>}
             <ol aria-label="影片製作階段" className="grid w-full gap-4 border-y border-slate-700 py-4 sm:grid-cols-2 xl:grid-cols-4">
               {(['script','boards'] as const).map((stage,index)=>{const latest=events.filter(event=>event.stage===stage).at(-1);return <li key={stage}><label className="grid gap-2 text-sm font-semibold">{index+1}. {stage==='script'?'腳本規劃':'插畫分鏡'}<select aria-label={stage==='script'?'腳本模型':'分鏡模型'} disabled={drawing} value={models[stage]??''} onChange={event=>setModels({...models,[stage]:event.target.value})} className="min-w-0 rounded border border-slate-600 bg-slate-900 p-2"><option value="">自動選擇模型</option>{CHAT_MODEL_IDS.map(model=><option key={model}>{model}</option>)}</select></label><p className="mt-1 text-xs text-slate-300">{latest?.detail??(drawing&&stage==='script'?'等待模型回應':'尚未開始')}</p></li>;})}
               <li className="text-sm font-semibold">3. 全幕審閱<p className="mt-2 text-xs font-normal text-slate-300">人工核准</p></li><li className="text-sm font-semibold">4. 輸出影片<p className="mt-2 text-xs font-normal text-slate-300">Remotion · 待核准後啟動</p></li>
             </ol>
-            {events.length>0&&<details open className="w-full text-sm"><summary>本次執行紀錄</summary><ol role="log" className="max-h-52 overflow-auto py-2 text-slate-300">{events.map((event,index)=><li key={index}>{event.stage==='script'?'腳本':'分鏡'} · {event.detail} {event.model&&<code>{event.model}</code>}</li>)}</ol></details>}
+            <SceneCreationPreview events={events} running={drawing} onRedraw={number=>void startCreation(number)} onResume={()=>void startCreation()}/>
           </form>}
           <div role="tablist" aria-label="總覽分頁" className="flex items-center gap-1 border-b border-slate-800">
             {([
