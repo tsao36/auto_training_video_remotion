@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { CONTENT_LANGUAGES, DEFAULT_CONTENT_LANGUAGE, getContentLanguage } from '../types/training';
 import {
   applyDeterministicRegionalFixes,
   findRegionalTermMatches,
@@ -6,6 +7,17 @@ import {
 } from './regionalTerms';
 
 describe('regionalTerms', () => {
+  it('lists the requested script languages in order and preserves the default locale fallback', () => {
+    expect(CONTENT_LANGUAGES.map(({ value }) => value)).toEqual([
+      'en-US',
+      'ja-JP',
+      'ko-KR',
+      'zh-TW',
+      'zh-CN',
+    ]);
+    expect(getContentLanguage('unsupported-locale').value).toBe(DEFAULT_CONTENT_LANGUAGE);
+  });
+
   it('detects and fixes Mainland China technical terms in zh-TW scripts', () => {
     const sample = 'EAPOL 的任務是安全派生 PTK 與驗證鑰匙，並檢查報文中的關鍵字段。';
     const matches = findRegionalTermMatches(sample, 'zh-TW');

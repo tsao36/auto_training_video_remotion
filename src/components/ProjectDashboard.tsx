@@ -15,7 +15,7 @@ import {
   Tv,
   Upload,
 } from 'lucide-react';
-import { DOMAIN_META, SavedProjectSummary } from '../types/training';
+import { CONTENT_LANGUAGES, DEFAULT_CONTENT_LANGUAGE, DOMAIN_META, SavedProjectSummary, type ContentLanguage } from '../types/training';
 import { formatDuration } from '../utils/planGenerator';
 import { SettingsPanel } from './SettingsPanel';
 import { RemotionPlayground } from './RemotionPlayground';
@@ -24,7 +24,7 @@ import type {StageEvent,StageModels} from '../utils/illustratedStages';
 import {SceneCreationPreview} from './SceneCreationPreview';
 
 const creationKey='illustrated-creation-v1';
-type CreationDraft={topic:string;audience:string;seconds:number;models:StageModels;events:StageEvent[]};
+type CreationDraft={topic:string;audience:string;seconds:number;language:ContentLanguage;models:StageModels;events:StageEvent[]};
 function loadCreation():CreationDraft|undefined {
   try{const saved=JSON.parse(sessionStorage.getItem(creationKey)??'null');return Array.isArray(saved?.events)&&saved.events.some((event:StageEvent)=>event?.scriptPreview?.scenes?.length)?saved:undefined;}catch{return;}
 }
@@ -36,7 +36,7 @@ interface ProjectDashboardProps {
   onOpenProject: (projectId: string) => Promise<void>;
   onOpenPlayer: (projectId?: string) => void;
   onDeleteProject: (projectId: string) => Promise<void>;
-  onIllustrate: (topic:string, seconds:number, audience:string, models:StageModels, report:(event:StageEvent)=>void,history:StageEvent[],sceneNumber?:number) => Promise<void>;
+  onIllustrate: (topic:string, seconds:number, audience:string, language:ContentLanguage, models:StageModels, report:(event:StageEvent)=>void,history:StageEvent[],sceneNumber?:number) => Promise<void>;
   onImportPackage: (file: File) => Promise<void>;
 }
 
@@ -75,6 +75,7 @@ export const ProjectDashboard: React.FC<ProjectDashboardProps> = ({
   const [topic,setTopic]=useState(restored?.topic??'');
   const [audience,setAudience]=useState(restored?.audience??'');
   const [seconds,setSeconds]=useState(restored?.seconds??300);
+  const [language,setLanguage]=useState<ContentLanguage>(restored?.language??DEFAULT_CONTENT_LANGUAGE);
   const [drawing,setDrawing]=useState(false);
   const [drawError,setDrawError]=useState('');
   const [models,setModels]=useState<StageModels>(restored?.models??{});
@@ -87,9 +88,9 @@ export const ProjectDashboard: React.FC<ProjectDashboardProps> = ({
     let current=history;
     setEvents(history);setDrawing(true);setDrawError('');
     try{
-      await onIllustrate(topic.trim(),seconds,audience.trim(),models,event=>{
+      await onIllustrate(topic.trim(),seconds,audience.trim(),language,models,event=>{
         current=[...current,event];setEvents(current);
-        try{sessionStorage.setItem(creationKey,JSON.stringify({topic,audience,seconds,models,events:current}));setStorageIssue(false);}catch{setStorageIssue(true);}
+        try{sessionStorage.setItem(creationKey,JSON.stringify({topic,audience,seconds,language,models,events:current}));setStorageIssue(false);}catch{setStorageIssue(true);}
       },history,sceneNumber);
       if(sceneNumber===undefined)sessionStorage.removeItem(creationKey);
     }catch(error){setDrawError(error instanceof Error?error.message:'分鏡生成失敗');}finally{setDrawing(false);}
@@ -188,6 +189,7 @@ export const ProjectDashboard: React.FC<ProjectDashboardProps> = ({
             <fieldset disabled={drawing||resumable} className="contents"><label className="grid flex-1 min-w-48 gap-2 text-sm font-bold text-slate-200">教學主題<input required minLength={2} maxLength={240} disabled={drawing} value={topic} onChange={event=>setTopic(event.target.value)} placeholder="輸入主題，例如：平板怎麼上網" className="rounded border border-slate-600 bg-slate-900 px-3 py-2 text-white"/></label>
             <label className="grid gap-2 text-xs text-slate-300">片長<select disabled={drawing} value={seconds} onChange={event=>setSeconds(Number(event.target.value))} className="rounded border border-slate-600 bg-slate-900 px-3 py-2 text-sm"><option value={30}>30 秒</option><option value={60}>1 分鐘</option><option value={300}>5 分鐘</option></select></label>
             <label className="grid gap-2 text-xs text-slate-300">目標觀眾（選填）<input value={audience} onChange={event=>setAudience(event.target.value)} maxLength={120} disabled={drawing} placeholder="由主題推定" className="rounded border border-slate-600 bg-slate-900 px-3 py-2 text-sm text-white"/></label>
+            <label className="grid min-w-48 gap-2 text-xs text-slate-300">腳本語言與地區用語<select id="creation-language" aria-describedby="creation-language-help" value={language} onChange={event=>setLanguage(event.target.value as ContentLanguage)} disabled={drawing} className="rounded border border-slate-600 bg-slate-900 px-3 py-2 text-sm text-white">{CONTENT_LANGUAGES.map(option=><option key={option.value} value={option.value}>{option.label}</option>)}</select><span id="creation-language-help" className="max-w-64 leading-relaxed text-slate-400">{language==='zh-TW'?'台灣用語，例如「衍生」，不使用中國大陸用語「派生」。':language==='zh-CN'?'中國大陸用語，例如「派生」，不混用台灣用語「衍生」。':'腳本會以所選語言生成。'}</span></label>
             </fieldset><button disabled={drawing||topic.trim().length<2} className="flex items-center gap-2 rounded bg-cyan-400 px-4 py-2 text-sm font-bold text-slate-950 disabled:opacity-50">{drawing?<Loader2 size={16} className="animate-spin"/>:<Film size={16}/>} {drawing?'生成中…':resumable?'續作未完成分鏡':'生成教學分鏡'}</button>
             {resumable&&!drawing&&<button type="button" className="text-sm underline" onClick={()=>{if(window.confirm('清除這次腳本與分鏡進度？')){sessionStorage.removeItem(creationKey);setEvents([]);setDrawError('');setStorageIssue(false);}}}>重新開始</button>}
             {storageIssue&&<p role="alert">分頁儲存空間不可用，進度只保留在目前畫面，請勿重新整理。</p>}

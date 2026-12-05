@@ -1546,16 +1546,16 @@ export function App() {
           onOpenProject={handleSelectSavedProject}
           onOpenPlayer={(projectId) => void openPlayerMode(projectId)}
           onDeleteProject={handleDeleteSavedProject}
-          onIllustrate={async (topic,durationSeconds,audience,stageModels,onStage,history,sceneNumber)=>{
+          onIllustrate={async (topic,durationSeconds,audience,language,stageModels,onStage,history,sceneNumber)=>{
             if(renderState.active)throw Error('已有影片正在輸出，請等待完成。');
             const events:StageEvent[]=[...history];
             const redraw=sceneNumber===undefined?undefined:{sceneNumber,correction:history.filter(event=>event.state==='error'&&event.sceneNumbers?.includes(sceneNumber)).at(-1)?.detail};
-            const response=await fetch('/api/llm/illustrated-plan',{method:'POST',headers:{'Content-Type':'application/json',Accept:'application/x-ndjson'},body:JSON.stringify({topic,durationSeconds,audience,stageModels,resume:sceneCheckpoint(history),redraw,llmConfig:project.llmConfig})});
+            const response=await fetch('/api/llm/illustrated-plan',{method:'POST',headers:{'Content-Type':'application/json',Accept:'application/x-ndjson'},body:JSON.stringify({topic,durationSeconds,audience,language,stageModels,resume:sceneCheckpoint(history),redraw,llmConfig:project.llmConfig})});
             const plan=await readIllustratedPlan(response,event=>{events.push(event);onStage(event);});
             if(!Array.isArray(plan.scenes)||!plan.scenes.length||plan.scenes.some((scene:TrainingProject['scenes'][number])=>!scene?.illustratedBoard?.scenery?.length||!scene.illustratedBoard.props?.length))throw Error('插畫分鏡不完整，未建立專案。請重新生成。');
             if(redraw)return;
             const draft=applyTtsSettings(createEmptyProject('debug-logic'),loadTtsSettings(),{preserveCustomVoice:true});
-            const illustrated:TrainingProject={...draft,title:plan.title,topic,subtitle:topic,illustratedReview:{audience:plan.audience,stageModels,events:events.map(({board,scriptPreview,sample,...entry})=>entry)},brief:{audience:plan.audience,objective:topic,sourceUrls:[]},scenes:plan.scenes,targetDurationSeconds:durationSeconds,ttsDeferred:true};
+            const illustrated:TrainingProject={...draft,title:plan.title,topic,subtitle:topic,language,illustratedReview:{audience:plan.audience,stageModels,events:events.map(({board,scriptPreview,sample,...entry})=>entry)},brief:{audience:plan.audience,objective:topic,sourceUrls:[]},scenes:plan.scenes,targetDurationSeconds:durationSeconds,ttsDeferred:true};
             const report=evaluateProjectQuality(illustrated,{requireAudio:false});
             if(report.errorCount)throw Error(report.issues.filter(issue=>issue.level==='error').map(issue=>issue.message).join('；'));
             await saveProjectToDisk(illustrated,false,true);

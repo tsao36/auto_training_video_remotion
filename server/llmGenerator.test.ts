@@ -115,6 +115,24 @@ describe('llmGenerator', () => {
     expect(report.mock.calls.filter(([event])=>event.scriptPreview)).toHaveLength(success?1:0);
   });
 
+  it.each([
+    {language:'zh-TW' as const, source:'透過派生建立金鑰。', expected:'透過衍生建立金鑰。', guidance:'Traditional Chinese — Taiwan engineering standard'},
+    {language:'zh-CN' as const, source:'通过衍生建立密钥。', expected:'通过派生建立密钥。', guidance:'Simplified Chinese — Mainland China engineering standard'},
+  ])('generates and normalizes scripts for $language regional terminology',async({language,source,expected,guidance})=>{
+    clearLlmEnv();
+    const board={setting:'桌前',before:'尚未操作',after:'完成操作',background:'#dddddd',scenery:[{d:'M0 0L10 0Z',fill:'#555555'}],props:[{kind:'adult',label:'講師',color:'#557744',from:[30,30],to:[60,65]}]};
+    const replies=[{title:'區域用語',scenes:['開始','示範','總結'].map(title=>({title,script:source}))},{boards:[board,board,board]}];
+    const fetchMock=vi.fn(async()=>new Response(JSON.stringify({choices:[{message:{content:JSON.stringify(replies.shift())}}]})));
+    vi.stubGlobal('fetch',fetchMock);
+
+    const plan=await generateIllustratedPlan('技術術語',30,{provider:'openai-compatible',baseUrl:'http://localhost:1234/v1',model:'test'},'',{},()=>{},undefined,undefined,language);
+
+    expect(plan.scenes[0].script).toBe(expected);
+    const firstRequest=fetchMock.mock.calls[0] as unknown as [unknown,{body:string}];
+    const messages=JSON.parse(firstRequest[1].body).messages;
+    expect(messages[0].content).toContain(guidance);
+  });
+
   it('retries malformed illustrations without duplicating scenes or losing captions', async () => {
     clearLlmEnv();
     const shape = {d:'M0 0L40 10L0 20Z',fill:'#778899'};

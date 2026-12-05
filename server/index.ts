@@ -634,7 +634,8 @@ app.post('/api/llm/illustrated-plan', async (req,res)=>{
   const emit=(event:unknown)=>{if(stream&&!res.destroyed)res.write(JSON.stringify(event)+'\n');};
   if(stream){res.set({'Content-Type':'application/x-ndjson; charset=utf-8','Cache-Control':'no-store','X-Accel-Buffering':'no'});res.flushHeaders();}
   try {
-    const plan=await generateIllustratedPlan(topic,duration,req.body.llmConfig,audience.trim(),models,event=>emit({type:'stage',event}),req.body.resume,req.body.redraw);
+    const language=typeof req.body.language==='string'?req.body.language:undefined;
+    const plan=await generateIllustratedPlan(topic,duration,req.body.llmConfig,audience.trim(),models,event=>emit({type:'stage',event}),req.body.resume,req.body.redraw,language);
     if(stream){emit({type:'result',plan});res.end();}else res.json(plan);
   }catch(error){const message=error instanceof Error?error.message:'插畫分鏡生成失敗';if(stream){emit({type:'error',error:message});res.end();}else res.status(422).json({error:message});}
 });

@@ -40,6 +40,20 @@ export const CONTENT_LANGUAGES = [
     charsPerSecond: 14,
   },
   {
+    value: 'ja-JP',
+    label: '日本語（日本）',
+    promptName: 'Japanese',
+    edgeVoice: 'ja-JP-NanamiNeural',
+    charsPerSecond: 7,
+  },
+  {
+    value: 'ko-KR',
+    label: '한국어（대한민국）',
+    promptName: 'Korean',
+    edgeVoice: 'ko-KR-SunHiNeural',
+    charsPerSecond: 7,
+  },
+  {
     value: 'zh-TW',
     label: '繁體中文（台灣）',
     promptName: 'Traditional Chinese as used in Taiwan',
@@ -53,27 +67,14 @@ export const CONTENT_LANGUAGES = [
     edgeVoice: 'zh-CN-XiaoxiaoNeural',
     charsPerSecond: 4,
   },
-  {
-    value: 'ja-JP',
-    label: '日本語',
-    promptName: 'Japanese',
-    edgeVoice: 'ja-JP-NanamiNeural',
-    charsPerSecond: 7,
-  },
-  {
-    value: 'ko-KR',
-    label: '한국어',
-    promptName: 'Korean',
-    edgeVoice: 'ko-KR-SunHiNeural',
-    charsPerSecond: 7,
-  },
 ] as const;
 
 export type ContentLanguage = (typeof CONTENT_LANGUAGES)[number]['value'];
 export const DEFAULT_CONTENT_LANGUAGE: ContentLanguage = 'zh-TW';
 
 export function getContentLanguage(language?: string) {
-  return CONTENT_LANGUAGES.find((item) => item.value === language) || CONTENT_LANGUAGES[1];
+  return CONTENT_LANGUAGES.find((item) => item.value === language)
+    || CONTENT_LANGUAGES.find((item) => item.value === DEFAULT_CONTENT_LANGUAGE)!;
 }
 
 export type MotionStyle = 'spring-snappy' | 'smooth-sweep' | 'step-reveal';
