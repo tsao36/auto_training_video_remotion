@@ -41,6 +41,7 @@ import { AiPipelineReviewModal } from './components/AiPipelineReviewModal';
 import { PreviewStillsState, QualityPreviewModal } from './components/QualityPreviewModal';
 import { ScriptReviewModal } from './components/ScriptReviewModal';
 import { TechnicalTermsWhitelistModal } from './components/TechnicalTermsWhitelistModal';
+import { RemotionObjectManagerModal, type StudioObjectReplacement } from './components/RemotionObjectManagerModal';
 import { TtsProgressPanel } from './components/TtsProgressPanel';
 import { RecordedVoiceSubmission, VoiceRecorderModal } from './components/VoiceRecorderModal';
 import { LlmModelSelect } from './components/LlmModelSelect';
@@ -92,6 +93,7 @@ import { getSceneIndexAtFrame } from './utils/playerPlaylist';
 import { splitScriptIntoSentences } from './utils/sentenceEffects';
 import { buildProjectExportZip } from './utils/projectExport';
 import { saveSeriesTemplate } from './utils/seriesTemplates';
+import { getCharacterStudioObjectPaths, getStudioObjectSourceKey } from './utils/illustratedBoard';
 import {
   countApprovedScenes,
   invalidateSceneReviews,
@@ -121,6 +123,7 @@ export function App() {
   const [playerInitialProjectId, setPlayerInitialProjectId] = useState<string | null>(null);
   const [inspectorTab, setInspectorTab] = useState<InspectorTab>('script-tts');
   const [isScriptReviewOpen, setIsScriptReviewOpen] = useState(false);
+  const [isObjectManagerOpen, setIsObjectManagerOpen] = useState(false);
   const [illustratedReviewOpen,setIllustratedReviewOpen]=useState(false);
   const [isAiPipelineOpen, setIsAiPipelineOpen] = useState(false);
   const [isTechnicalTermsOpen, setIsTechnicalTermsOpen] = useState(false);
@@ -327,6 +330,29 @@ export function App() {
   }, [project, isCurrentProjectSaved]);
 
   const selectedScene = project.scenes[selectedSceneIdx] || project.scenes[0];
+  const projectObjectInventory = useMemo(() => {
+    const assets = new Map<string, { label: string; kind: string; scenes: number[] }>();
+    const primitives = new Map<string, number[]>();
+
+    project.scenes.forEach((scene, sceneIndex) => {
+      scene.illustratedBoard?.props.forEach((prop) => {
+        if (typeof prop.label !== 'string' || !prop.label.trim()) return;
+        const kind = prop.kind === 'object' ? '物件' : '角色';
+        const key = `${kind}:${prop.label.trim()}`;
+        const item = assets.get(key) || { label: prop.label.trim(), kind, scenes: [] };
+        if (!item.scenes.includes(sceneIndex)) item.scenes.push(sceneIndex);
+        assets.set(key, item);
+      });
+      scene.remotionPrimitives?.forEach((primitive) => {
+        if (typeof primitive !== 'string' || !primitive.trim()) return;
+        const scenes = primitives.get(primitive.trim()) || [];
+        if (!scenes.includes(sceneIndex)) scenes.push(sceneIndex);
+        primitives.set(primitive.trim(), scenes);
+      });
+    });
+
+    return { assets: [...assets.values()], primitives: [...primitives.entries()] };
+  }, [project.scenes]);
   const readyTtsCount = useMemo(
     () => project.scenes.filter((s) => s.tts.status === 'ready' && s.tts.audioUrl).length,
     [project.scenes]
@@ -525,6 +551,52 @@ export function App() {
         };
       }),
     }));
+  };
+
+  const saveStudioObjectReplacements = async (replacements: StudioObjectReplacement[]) => {
+    const replacementsBySource = new Map(replacements.map((replacement) => [replacement.sourceKey, replacement.asset]));
+    const scenes = project.scenes.map((scene) => {
+      if (!scene.illustratedBoard) return scene;
+      const props = scene.illustratedBoard.props.map((prop) => {
+        const asset = replacementsBySource.get(getStudioObjectSourceKey(prop));
+        if (!asset) return prop;
+        const studioAsset = {
+          id: asset.id,
+          name: asset.name,
+          category: asset.category || (prop.kind === 'object' ? 'item' : 'character'),
+          style: asset.style,
+          pose: asset.pose,
+          skin: asset.skin,
+          hair: asset.hair,
+          shirt: asset.shirt,
+          accent: asset.accent,
+          imageUrl: asset.imageUrl,
+          modelUrl: asset.modelUrl,
+        } as const;
+        return {
+          ...prop,
+          label: asset.name.slice(0, 18),
+          color: prop.kind === 'object' ? asset.accent : asset.shirt,
+          paths: prop.kind === 'object' ? getCharacterStudioObjectPaths(studioAsset) : prop.paths,
+          endPaths: prop.kind === 'object' ? undefined : prop.endPaths,
+          objectId: undefined,
+          studioAsset,
+        };
+      });
+      return { ...scene, illustratedBoard: { ...scene.illustratedBoard, props } };
+    });
+    const nextProject: TrainingProject = {
+      ...project,
+      scenes,
+      productionReview: project.productionReview
+        ? { ...project.productionReview, final: { status: 'pending' } }
+        : undefined,
+      illustratedReview: project.illustratedReview
+        ? { ...project.illustratedReview, approvedRevision: undefined }
+        : undefined,
+    };
+    await saveProjectToDisk(nextProject, true, true);
+    setProject(nextProject);
   };
 
   const updateSceneReview = (
@@ -2148,6 +2220,16 @@ export function App() {
             })}
           </div>
 
+          <section aria-label="專案物件管理" className="shrink-0 border-t border-slate-800/80 bg-[#100F0D] p-3">
+            <div className="mb-2 flex items-center justify-between gap-2">
+              <div className="text-[10px] font-bold text-slate-300">Character Studio 對象</div>
+              <span className="text-[9px] text-slate-500">{projectObjectInventory.assets.length} 項 · {projectObjectInventory.primitives.length} 個動畫元件</span>
+            </div>
+            <button type="button" onClick={() => setIsObjectManagerOpen(true)} className="w-full rounded-md border border-cyan-500/35 bg-cyan-500/10 px-2.5 py-2 text-xs font-semibold text-cyan-200 transition hover:border-cyan-400/70 hover:bg-cyan-500/15">
+              檢視並替換影片物件
+            </button>
+          </section>
+
           <div className="p-3 border-t border-slate-800/80 bg-[#0C0B0A]">
             <button
               onClick={handleAutoBalance}
@@ -3568,6 +3650,17 @@ export function App() {
           requestRender(idx);
         }}
       />
+
+      {isObjectManagerOpen && (
+        <RemotionObjectManagerModal
+          projectTitle={project.title}
+          scenes={project.scenes}
+          llmConfig={project.llmConfig}
+          saving={savingProject}
+          onClose={() => setIsObjectManagerOpen(false)}
+          onSave={saveStudioObjectReplacements}
+        />
+      )}
 
     </div>
   );

@@ -79,7 +79,7 @@ export const TechTrainingVideo: React.FC<TechTrainingVideoProps> = ({
                     overflow: 'hidden',
                   }}
                 >
-                  {scene.illustratedBoard ? <IllustratedPage board={scene.illustratedBoard} title={scene.title} duration={effectiveDuration}/> : <div
+                  {scene.illustratedBoard ? <IllustratedPage board={scene.illustratedBoard} title={scene.title} duration={effectiveDuration} assetBaseUrl={audioBaseUrl}/> : <div
                     style={getSceneStageStyle()}
                   >
                     <SceneRenderer

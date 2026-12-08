@@ -1,5 +1,5 @@
 import {describe, expect, it} from 'vitest';
-import {diagnoseIllustratedBoard,parseIllustratedBoard} from './illustratedBoard';
+import {diagnoseIllustratedBoard,getCharacterStudioObjectPaths,getIllustratedObjectCatalogEntry,ILLUSTRATED_OBJECT_CATALOG,parseIllustratedBoard} from './illustratedBoard';
 import {illustratedRevision} from './illustratedReview';
 import {createEmptyProject} from './planGenerator';
 
@@ -37,6 +37,32 @@ describe('parseIllustratedBoard', () => {
   });
   it('keeps foreground motion and full-scene artwork through JSON storage', () => {
     expect(parseIllustratedBoard(JSON.parse(JSON.stringify(board)))).toEqual(board);
+  });
+  it('preserves Character Studio replacement metadata and provides asset-specific object art', () => {
+    const studioAsset={id:'router-ap',name:'Wi-Fi 無線基地台',category:'item',style:'3d',pose:'standing',skin:'#CBD5E1',hair:'#0F172A',shirt:'#CBD5E1',accent:'#22D3EE'};
+    const result=parseIllustratedBoard({...board,props:[{...prop,studioAsset}]});
+    expect(result.props[0].studioAsset).toEqual(studioAsset);
+    expect(getCharacterStudioObjectPaths(studioAsset)).not.toEqual(getCharacterStudioObjectPaths({...studioAsset,id:'pc-laptop'}));
+  });
+  it('stores local Character Studio media paths and rejects external asset URLs', () => {
+    const studioAsset={id:'uploaded-router',name:'上傳路由器',category:'item',style:'uploaded',pose:'standing',skin:'#CBD5E1',hair:'#0F172A',shirt:'#CBD5E1',accent:'#22D3EE',imageUrl:'/characters/uploaded-router-a1.png',modelUrl:'/characters/uploaded-router-b2.glb'};
+    const parsed=parseIllustratedBoard({...board,props:[{...prop,studioAsset}]});
+    expect(parsed.props[0].studioAsset?.imageUrl).toBe(studioAsset.imageUrl);
+    expect(parsed.props[0].studioAsset?.modelUrl).toBe(studioAsset.modelUrl);
+    expect(()=>parseIllustratedBoard({...board,props:[{...prop,studioAsset:{...studioAsset,imageUrl:'https://example.com/router.png'}}]})).toThrow('僅允許 Character Studio 上傳資產路徑');
+  });
+  it('resolves known semantic object IDs to authored packet artwork without model paths', () => {
+    const result=parseIllustratedBoard({...board,props:[{kind:'object',label:'廣播包',color:'#F08B68',from:[75,55],to:[45,35],objectId:'ble-advertising-packet'}]});
+    expect(result.props[0].objectId).toBe('ble-advertising-packet');
+    expect(result.props[0].paths).toHaveLength(6);
+    expect(getIllustratedObjectCatalogEntry(result.props[0].objectId)?.segments?.map((segment)=>segment.label)).toEqual(['PREAMBLE','ACCESS ADDR','PDU HDR','ADVA + DATA','CRC']);
+  });
+  it('rejects unknown object catalog IDs instead of silently accepting a hallucinated preset', () => {
+    expect(()=>parseIllustratedBoard({...board,props:[{...prop,objectId:'made-up-router'}]})).toThrow('未知的插畫物件目錄 ID');
+  });
+  it.each(ILLUSTRATED_OBJECT_CATALOG.map(({id})=>id))('keeps catalog artwork valid for %s', (objectId) => {
+    const result=parseIllustratedBoard({...board,props:[{kind:'object',label:'目錄物件',color:'#38BDF8',from:[50,45],to:[50,45],objectId}]});
+    expect(result.props[0].paths.length).toBeGreaterThan(0);
   });
   it.each([
     {...board,graphic:{kind:'counter',label:'份量',unit:'個',from:0,to:Infinity}},

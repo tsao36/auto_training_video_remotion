@@ -10,6 +10,7 @@ import { fileURLToPath } from 'node:url';
 import { MsEdgeTTS, OUTPUT_FORMAT } from 'msedge-tts';
 import multer from 'multer';
 import pdfParse from 'pdf-parse';
+import JSZip from 'jszip';
 import { bundle } from '@remotion/bundler';
 import { makeCancelSignal, renderMedia, renderStill, selectComposition } from '@remotion/renderer';
 import { parseSrt } from '@remotion/captions';
@@ -21,8 +22,10 @@ import {
   getEnvLlmStatus,
   isChildAudience,
   regenerateSceneWithLlm,
+  resolveLlmConfig,
   reviewProjectMetaphorsWithLlm,
 } from './llmGenerator';
+import { generateImage } from './imageGeneration';
 import { loadLocalEnv } from './loadEnv';
 import { combineMediaQa, inspectRenderedMedia, inspectSceneVisuals } from './mediaQa';
 import { generateAlignedCaptions } from './captionAlignment';
@@ -51,6 +54,7 @@ import { splitScriptIntoSentences } from '../src/utils/sentenceEffects';
 import {
   DEFAULT_CONTENT_LANGUAGE,
   getContentLanguage,
+  LlmConfig,
   MediaQaResult,
   RenderedVideoRecord,
   SavedProjectRecord,
@@ -75,6 +79,7 @@ const MUSIC_DIR = path.join(ROOT_DIR, 'public', 'music');
 const PPTX_MEDIA_DIR = path.join(ROOT_DIR, 'public', 'pptx-media');
 const REFERENCE_IMAGES_DIR = path.join(ROOT_DIR, 'public', 'reference-images');
 const IMPORTED_MEDIA_DIR = path.join(ROOT_DIR, 'public', 'imported');
+const CHARACTERS_DIR = path.join(ROOT_DIR, 'public', 'characters');
 const OUTPUT_DIR = path.join(ROOT_DIR, 'output');
 const PREVIEW_STILLS_DIR = path.join(OUTPUT_DIR, 'previews');
 const PROJECTS_DIR = path.join(ROOT_DIR, 'projects');
@@ -89,6 +94,7 @@ fs.mkdirSync(MUSIC_DIR, { recursive: true });
 fs.mkdirSync(PPTX_MEDIA_DIR, { recursive: true });
 fs.mkdirSync(REFERENCE_IMAGES_DIR, { recursive: true });
 fs.mkdirSync(IMPORTED_MEDIA_DIR, { recursive: true });
+fs.mkdirSync(CHARACTERS_DIR, { recursive: true });
 fs.mkdirSync(OUTPUT_DIR, { recursive: true });
 fs.mkdirSync(PREVIEW_STILLS_DIR, { recursive: true });
 fs.mkdirSync(PROJECTS_DIR, { recursive: true });
@@ -102,6 +108,7 @@ app.use('/music', express.static(MUSIC_DIR));
 app.use('/pptx-media', express.static(PPTX_MEDIA_DIR));
 app.use('/reference-images', express.static(REFERENCE_IMAGES_DIR));
 app.use('/imported', express.static(IMPORTED_MEDIA_DIR));
+app.use('/characters', express.static(CHARACTERS_DIR));
 app.use('/output', express.static(OUTPUT_DIR));
 
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 50 * 1024 * 1024 } });
@@ -592,6 +599,168 @@ app.post('/api/research-sources', async (req, res) => {
     res.json({ sources, errors });
   } catch (err) {
     res.status(500).json({ error: err instanceof Error ? err.message : 'Source research failed.' });
+  }
+});
+
+app.get('/api/sketchfab/status', (_req, res) => {
+  res.json({ configured: Boolean(process.env.SKETCHFAB_API_KEY?.trim()) });
+});
+
+app.get('/api/sketchfab/search', async (req, res) => {
+  try {
+    const apiKey = process.env.SKETCHFAB_API_KEY?.trim();
+    if (!apiKey) return res.status(503).json({ error: '尚未設定 SKETCHFAB_API_KEY' });
+    const query = String(req.query.q || '').trim();
+    const limit = Math.max(1, Math.min(24, Number(req.query.limit) || 12));
+    const url = new URL('https://api.sketchfab.com/v3/search');
+    url.searchParams.set('type', 'models');
+    url.searchParams.set('downloadable', 'true');
+    url.searchParams.set('count', String(limit));
+    if (query) url.searchParams.set('q', query);
+    const category = String(req.query.category || '').trim();
+    if (category === 'character') url.searchParams.set('categories', 'characters');
+    const response = await fetch(url, { headers: { Authorization: `Token ${apiKey}` } });
+    if (!response.ok) {
+      if (response.status === 401) throw new Error('Sketchfab API 金鑰無效');
+      if (response.status === 429) throw new Error('Sketchfab API 查詢次數已達上限');
+      throw new Error(`Sketchfab 搜尋失敗 (${response.status})`);
+    }
+    const data = await response.json() as { results?: any[] };
+    const results = (data.results || []).map((model) => ({
+      uid: model.uid,
+      name: model.name,
+      username: model.user?.displayName || model.user?.username || 'Unknown',
+      thumbnail: model.thumbnails?.images?.slice().sort((a: any, b: any) => (b.width || 0) - (a.width || 0))[0]?.url || model.thumbnails?.images?.[0]?.url,
+      downloadable: Boolean(model.isDownloadable),
+      license: model.license?.label || model.license?.fullName || model.license?.slug || 'Sketchfab',
+      faceCount: model.faceCount,
+      vertexCount: model.vertexCount,
+      viewerUrl: model.viewerUrl,
+    }));
+    return res.json({ results });
+  } catch (error) {
+    return res.status(502).json({ error: error instanceof Error ? error.message : 'Sketchfab 搜尋失敗' });
+  }
+});
+
+app.post('/api/sketchfab/import/:uid', async (req, res) => {
+  try {
+    const apiKey = process.env.SKETCHFAB_API_KEY?.trim();
+    if (!apiKey) return res.status(503).json({ error: '尚未設定 SKETCHFAB_API_KEY' });
+    const uid = String(req.params.uid).replace(/[^a-zA-Z0-9]/g, '');
+    if (!uid) return res.status(400).json({ error: '無效的 Sketchfab 模型 ID' });
+    const headers = { Authorization: `Token ${apiKey}` };
+    const detailsResponse = await fetch(`https://api.sketchfab.com/v3/models/${uid}`, { headers });
+    if (!detailsResponse.ok) throw new Error(detailsResponse.status === 404 ? '找不到 Sketchfab 模型' : `無法取得模型資訊 (${detailsResponse.status})`);
+    const details = await detailsResponse.json() as any;
+    if (!details.isDownloadable) throw new Error('此 Sketchfab 模型不允許下載');
+
+    const downloadResponse = await fetch(`https://api.sketchfab.com/v3/models/${uid}/download`, { headers });
+    if (!downloadResponse.ok) throw new Error(downloadResponse.status === 403 ? '沒有下載此模型的權限' : `無法取得下載連結 (${downloadResponse.status})`);
+    const links = await downloadResponse.json() as { glb?: { url: string }; gltf?: { url: string } };
+    const preferred = links.glb?.url ? { url: links.glb.url, format: 'glb' } : links.gltf?.url ? { url: links.gltf.url, format: 'gltf' } : null;
+    if (!preferred) throw new Error('此模型沒有 GLB 或 GLTF 格式');
+
+    const assetResponse = await fetch(preferred.url);
+    if (!assetResponse.ok) throw new Error(`模型下載失敗 (${assetResponse.status})`);
+    const buffer = Buffer.from(await assetResponse.arrayBuffer());
+    const safeName = details.name.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 80) || 'sketchfab-model';
+
+    if (preferred.format === 'glb' && !((buffer[0] === 0x50 && buffer[1] === 0x4B) || buffer.length < 4)) {
+      const fileName = `${uid}-${safeName}.glb`;
+      fs.writeFileSync(path.join(CHARACTERS_DIR, fileName), buffer);
+      return res.json({ url: `/characters/${fileName}`, uid, name: details.name, license: details.license?.label || details.license?.slug || 'Sketchfab', username: details.user?.displayName || details.user?.username || 'Unknown', format: 'glb' });
+    }
+
+    const zip = await JSZip.loadAsync(buffer);
+    const entries = Object.values(zip.files).filter((entry) => !entry.dir);
+    const gltfEntry = entries.find((entry) => entry.name.toLowerCase().endsWith('.gltf'));
+    const glbEntry = entries.find((entry) => entry.name.toLowerCase().endsWith('.glb'));
+    if (glbEntry) {
+      const glbBuffer = await glbEntry.async('nodebuffer');
+      const fileName = `${uid}-${safeName}.glb`;
+      fs.writeFileSync(path.join(CHARACTERS_DIR, fileName), glbBuffer);
+      return res.json({ url: `/characters/${fileName}`, uid, name: details.name, license: details.license?.label || details.license?.slug || 'Sketchfab', username: details.user?.displayName || details.user?.username || 'Unknown', format: 'glb' });
+    }
+    if (!gltfEntry) throw new Error('下載檔案不是可匯入的 GLB 或 GLTF');
+
+    const folderName = `${uid}-${safeName}`;
+    const folderPath = path.join(CHARACTERS_DIR, folderName);
+    fs.mkdirSync(folderPath, { recursive: true });
+    await Promise.all(entries.map(async (entry) => {
+      const target = path.resolve(folderPath, entry.name);
+      if (!target.startsWith(path.resolve(folderPath))) return;
+      fs.mkdirSync(path.dirname(target), { recursive: true });
+      fs.writeFileSync(target, await entry.async('nodebuffer'));
+    }));
+    return res.json({ url: `/characters/${folderName}/${gltfEntry.name.replace(/\\/g, '/')}`, uid, name: details.name, license: details.license?.label || details.license?.slug || 'Sketchfab', username: details.user?.displayName || details.user?.username || 'Unknown', format: 'gltf' });
+  } catch (error) {
+    return res.status(502).json({ error: error instanceof Error ? error.message : 'Sketchfab 模型匯入失敗' });
+  }
+});
+
+app.post('/api/characters/upload', upload.single('file'), (req, res) => {
+  try {
+    if (!req.file) return res.status(400).json({ error: '未收到角色檔案' });
+    const kind = req.query.kind === 'model' ? 'model' : 'image';
+    const characterId = String(req.body.characterId || 'character')
+      .replace(/[^a-zA-Z0-9_-]/g, '-')
+      .slice(0, 64) || 'character';
+    const extension = path.extname(req.file.originalname || '').toLowerCase();
+    const allowedExtensions = kind === 'model'
+      ? new Set(['.glb', '.gltf'])
+      : new Set(['.png', '.jpg', '.jpeg', '.webp', '.svg']);
+    if (!allowedExtensions.has(extension)) {
+      return res.status(400).json({ error: kind === 'model' ? '只支援 GLB 或 GLTF 模型' : '只支援 PNG、JPG、JPEG、WEBP 或 SVG 圖片' });
+    }
+    const fileName = `${characterId}-${crypto.randomBytes(8).toString('hex')}${extension}`;
+    const filePath = path.join(CHARACTERS_DIR, fileName);
+    fs.writeFileSync(filePath, req.file.buffer);
+    return res.json({ url: `/characters/${fileName}`, fileName });
+  } catch (error) {
+    return res.status(500).json({ error: error instanceof Error ? error.message : '角色檔案儲存失敗' });
+  }
+});
+
+app.post('/api/characters/generate-image', async (req, res) => {
+  try {
+    const body = req.body as { model?: unknown; prompt?: unknown; llmConfig?: Partial<LlmConfig> };
+    if (typeof body.prompt !== 'string' || !body.prompt.trim() || body.prompt.length > 5000) {
+      res.status(400).json({ error: '圖片描述必須為 1–5000 字。' });
+      return;
+    }
+    const config = resolveLlmConfig(body.llmConfig, 'planning');
+    if (config.provider !== 'intel-gnai') {
+      res.status(400).json({ error: '這些圖片模型需使用 Intel GNAI provider。' });
+      return;
+    }
+    if (!process.env.GNAI_IMAGE_URL) {
+      let baseUrl: URL;
+      try {
+        baseUrl = new URL(config.baseUrl);
+      } catch {
+        res.status(400).json({ error: 'GNAI_URL 格式無效。' });
+        return;
+      }
+      if (baseUrl.protocol !== 'https:' || baseUrl.hostname !== 'gnai.intel.com') {
+        res.status(400).json({ error: '圖片模型僅允許連線至 Intel GNAI HTTPS；自訂閘道請由伺服器設定 GNAI_IMAGE_URL。' });
+        return;
+      }
+    }
+    const generated = await generateImage({
+      baseUrl: config.baseUrl,
+      apiKey: config.apiKey,
+      model: body.model as 'gpt-image-1.5' | 'gpt-image-2' | 'gpt-image-2.5-sunburst',
+      prompt: body.prompt,
+      endpointOverride: process.env.GNAI_IMAGE_URL,
+    });
+    const fileName = `generated-${crypto.randomUUID()}.png`;
+    fs.writeFileSync(path.join(CHARACTERS_DIR, fileName), generated.png, { flag: 'wx' });
+    res.json({ url: `/characters/${fileName}`, fileName, revisedPrompt: generated.revisedPrompt });
+  } catch (error) {
+    const message = error instanceof Error ? error.message : '圖片生成失敗。';
+    const status = /尚未設定/.test(message) ? 503 : /模型|prompt|PNG|base64|25 MB/.test(message) ? 400 : 502;
+    res.status(status).json({ error: message });
   }
 });
 
