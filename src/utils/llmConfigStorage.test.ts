@@ -1,10 +1,13 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import {
   DEFAULT_GNAI_CONFIG,
+  GNAI_IMAGE_API_KEY_STORAGE_KEY,
   GNAI_STORAGE_KEY,
   LLM_PROVIDER_PRESETS,
+  loadStoredGnaiImageApiKey,
   loadStoredLlmConfig,
   sanitizeTokenInput,
+  saveStoredGnaiImageApiKey,
   saveStoredLlmConfig,
 } from './llmConfigStorage';
 
@@ -74,5 +77,28 @@ describe('llmConfigStorage', () => {
     (globalThis as { window?: unknown }).window = { localStorage };
 
     expect(loadStoredLlmConfig().provider).toBe('local');
+  });
+
+  it('stores the GNAI image API key separately from the text-model provider', () => {
+    const localStorage = createMemoryStorage();
+    (globalThis as { window?: unknown }).window = { localStorage };
+
+    saveStoredLlmConfig({ ...LLM_PROVIDER_PRESETS.local, apiKey: 'local-token' });
+    saveStoredGnaiImageApiKey('Bearer gnai-image-token');
+
+    expect(localStorage.getItem(GNAI_IMAGE_API_KEY_STORAGE_KEY)).toBe('gnai-image-token');
+    expect(loadStoredGnaiImageApiKey()).toBe('gnai-image-token');
+    expect(loadStoredLlmConfig().apiKey).toBe('local-token');
+  });
+
+  it('reuses the legacy key only when the saved provider is Intel GNAI', () => {
+    const localStorage = createMemoryStorage();
+    (globalThis as { window?: unknown }).window = { localStorage };
+
+    saveStoredLlmConfig({ ...LLM_PROVIDER_PRESETS['intel-gnai'], apiKey: 'legacy-gnai-token' });
+    expect(loadStoredGnaiImageApiKey()).toBe('legacy-gnai-token');
+
+    saveStoredLlmConfig({ ...LLM_PROVIDER_PRESETS.local, apiKey: 'local-token' });
+    expect(loadStoredGnaiImageApiKey()).toBe('');
   });
 });

@@ -80,7 +80,9 @@ import { createVoiceProfile, listVoiceProfiles, toCustomVoice, trainVoiceProfile
 import {
   DEFAULT_GNAI_CONFIG,
   LLM_PROVIDER_PRESETS,
+  loadStoredGnaiImageApiKey,
   loadStoredLlmConfig,
+  saveStoredGnaiImageApiKey,
   saveStoredLlmConfig,
 } from './utils/llmConfigStorage';
 import {
@@ -117,6 +119,7 @@ export function App() {
     ...createEmptyProject('debug-logic'),
     llmConfig: loadStoredLlmConfig(),
   }));
+  const [gnaiImageApiKey, setGnaiImageApiKey] = useState(loadStoredGnaiImageApiKey);
   const [selectedSceneIdx, setSelectedSceneIdx] = useState(0);
   const [playbackSceneIdx, setPlaybackSceneIdx] = useState(0);
   const [view, setView] = useState<'dashboard' | 'editor' | 'player'>('dashboard');
@@ -3338,7 +3341,7 @@ export function App() {
                 <div className="p-3.5 rounded-xl bg-slate-900/80 border border-slate-800 space-y-2.5">
                   <div className="flex items-center justify-between">
                     <div className="flex items-center gap-2 text-xs font-bold text-emerald-300">
-                      <Wand2 className="w-4 h-4" /> Intel GNAI LLM 引擎
+                      <Wand2 className="w-4 h-4" /> 文字模型引擎
                     </div>
                     <span className="text-[10px] text-slate-400">
                       {project.llmConfig?.apiKey
@@ -3428,6 +3431,26 @@ export function App() {
                     </div>
                   </div>
                 </div>
+                <section className="p-3.5 rounded-xl bg-slate-900/80 border border-slate-800 space-y-2.5">
+                  <div className="flex items-center gap-2 text-xs font-bold text-cyan-300">
+                    <ImageIcon className="w-4 h-4" /> Intel GNAI 圖片模型
+                  </div>
+                  <p className="text-[10px] leading-relaxed text-slate-400">圖片生成固定使用 Intel GNAI，與上方文字模型供應商分開設定。</p>
+                  <label htmlFor="cfg-gnai-image-token" className="block text-[11px] text-slate-400">Intel GNAI API Key（僅儲存於本機）</label>
+                  <input
+                    id="cfg-gnai-image-token"
+                    type="password"
+                    autoComplete="new-password"
+                    placeholder="貼上 Intel GNAI API Key；留白時使用伺服器設定"
+                    value={gnaiImageApiKey}
+                    onChange={(event) => {
+                      const apiKey = event.target.value;
+                      setGnaiImageApiKey(apiKey);
+                      saveStoredGnaiImageApiKey(apiKey);
+                    }}
+                    className="w-full px-2.5 py-1.5 rounded bg-slate-950 border border-slate-700 text-xs text-white placeholder:text-slate-500"
+                  />
+                </section>
                 <div className="p-3.5 rounded-xl bg-slate-900/80 border border-slate-800 space-y-2.5">
                   <div className="flex items-center gap-2 text-xs font-bold text-cyan-300">
                     <Sliders className="w-4 h-4" /> OpenFormosa TTS (openformosa.com)
@@ -3655,7 +3678,7 @@ export function App() {
         <RemotionObjectManagerModal
           projectTitle={project.title}
           scenes={project.scenes}
-          llmConfig={project.llmConfig}
+          gnaiImageApiKey={gnaiImageApiKey}
           saving={savingProject}
           onClose={() => setIsObjectManagerOpen(false)}
           onSave={saveStudioObjectReplacements}

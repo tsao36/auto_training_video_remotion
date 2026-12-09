@@ -1,6 +1,7 @@
 import { LlmConfig } from '../types/training';
 
 export const GNAI_STORAGE_KEY = 'remotion_training_gnai_config_v1';
+export const GNAI_IMAGE_API_KEY_STORAGE_KEY = 'remotion_training_gnai_image_api_key_v1';
 
 export const DEFAULT_GNAI_CONFIG: LlmConfig = {
   provider: 'intel-gnai',
@@ -71,6 +72,27 @@ export function saveStoredLlmConfig(config: LlmConfig): void {
         model: config.model?.trim() || DEFAULT_GNAI_CONFIG.model,
       })
     );
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+export function loadStoredGnaiImageApiKey(): string {
+  try {
+    if (typeof window === 'undefined' || !window.localStorage) return '';
+    const storedKey = window.localStorage.getItem(GNAI_IMAGE_API_KEY_STORAGE_KEY);
+    if (storedKey !== null) return sanitizeTokenInput(storedKey);
+    const legacyConfig = loadStoredLlmConfig();
+    return legacyConfig.provider === 'intel-gnai' ? legacyConfig.apiKey : '';
+  } catch {
+    return '';
+  }
+}
+
+export function saveStoredGnaiImageApiKey(apiKey: string): void {
+  try {
+    if (typeof window === 'undefined' || !window.localStorage) return;
+    window.localStorage.setItem(GNAI_IMAGE_API_KEY_STORAGE_KEY, sanitizeTokenInput(apiKey));
   } catch {
     // Ignore storage quota errors
   }

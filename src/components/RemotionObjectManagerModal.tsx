@@ -1,10 +1,11 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowRight, Check, Search, Sparkles, Upload, X } from 'lucide-react';
 import { addCharacterStudioAsset, CharacterPreview, CharacterRecord, getCharacterStudioLibrary } from './CharacterStudio';
-import type { LlmConfig, SceneSpec } from '../types/training';
+import type { SceneSpec } from '../types/training';
 import { getCharacterStudioObjectPaths, getStudioObjectSourceKey, type IllustratedProp } from '../utils/illustratedBoard';
 import { Person } from '../remotion/components/EverydayTableau';
 import { IMAGE_GENERATION_MODELS, ImageGenerationModel } from '../utils/imageGeneration';
+import { DEFAULT_GNAI_CONFIG } from '../utils/llmConfigStorage';
 
 export interface StudioObjectReplacement {
   sourceKey: string;
@@ -24,7 +25,7 @@ interface ObjectUsage {
 interface RemotionObjectManagerModalProps {
   projectTitle: string;
   scenes: SceneSpec[];
-  llmConfig?: Partial<LlmConfig>;
+  gnaiImageApiKey: string;
   saving: boolean;
   onClose: () => void;
   onSave: (replacements: StudioObjectReplacement[]) => Promise<void>;
@@ -75,7 +76,7 @@ const CurrentObjectPreview: React.FC<{ prop: IllustratedProp }> = ({ prop }) => 
 export const RemotionObjectManagerModal: React.FC<RemotionObjectManagerModalProps> = ({
   projectTitle,
   scenes,
-  llmConfig,
+  gnaiImageApiKey,
   saving,
   onClose,
   onSave,
@@ -211,7 +212,16 @@ export const RemotionObjectManagerModal: React.FC<RemotionObjectManagerModalProp
       const response = await fetch('/api/characters/generate-image', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ model: imageModel, prompt, llmConfig }),
+        body: JSON.stringify({
+          model: imageModel,
+          prompt,
+          llmConfig: {
+            provider: 'intel-gnai',
+            baseUrl: DEFAULT_GNAI_CONFIG.baseUrl,
+            apiKey: gnaiImageApiKey,
+            model: DEFAULT_GNAI_CONFIG.model,
+          },
+        }),
       });
       const data = await response.json() as { url?: string; revisedPrompt?: string; error?: string };
       if (!response.ok || !data.url) throw new Error(data.error || '圖片生成失敗。');
@@ -268,7 +278,7 @@ export const RemotionObjectManagerModal: React.FC<RemotionObjectManagerModalProp
         role="dialog"
         aria-modal="true"
         aria-labelledby="remotion-object-manager-title"
-        className="grid h-[min(900px,94vh)] w-full max-w-[1320px] grid-rows-[auto_minmax(0,1fr)_auto] overflow-hidden border border-slate-700 bg-[#131110] shadow-2xl shadow-black/50"
+        className="grid h-[min(900px,94vh)] w-full max-w-[1320px] grid-rows-[auto_minmax(0,1fr)_auto] overflow-hidden border border-slate-700 bg-[#131110] shadow-2xl shadow-black/50 select-text"
       >
         <header className="flex items-center justify-between gap-4 border-b border-slate-800 bg-[#1A1713] px-4 py-3 sm:px-6">
           <div className="min-w-0">
@@ -362,10 +372,10 @@ export const RemotionObjectManagerModal: React.FC<RemotionObjectManagerModalProp
               <select id="object-image-model" value={imageModel} onChange={(event) => setImageModel(event.target.value as ImageGenerationModel)} disabled={generatingImage} className="min-w-0 flex-1 border border-slate-700 bg-slate-950 px-2 py-2 text-[11px] text-slate-200 sm:flex-none">
                 {IMAGE_GENERATION_MODELS.map((model) => <option key={model} value={model}>{model}</option>)}
               </select>
-              <button type="button" onClick={() => void generateSceneAsset()} disabled={!activeUsage || generatingImage || uploadingAsset} title="依目前場景標題、旁白與物件語意生成透明背景圖片；可能產生 GNAI API 費用" className="flex shrink-0 items-center gap-1.5 bg-cyan-400 px-3 py-2 text-[11px] font-bold text-slate-950 hover:bg-cyan-300 disabled:cursor-not-allowed disabled:opacity-50">
+              <button type="button" onClick={() => void generateSceneAsset()} disabled={!activeUsage || generatingImage || uploadingAsset} title="透過 Intel GNAI 依場景語意生成透明背景圖片；可能產生 API 費用" className="flex shrink-0 items-center gap-1.5 bg-cyan-400 px-3 py-2 text-[11px] font-bold text-slate-950 hover:bg-cyan-300 disabled:cursor-not-allowed disabled:opacity-50">
                 <Sparkles className={`h-3.5 w-3.5 ${generatingImage ? 'animate-pulse' : ''}`} />{generatingImage ? '生成中…' : '生成圖片'}
               </button>
-              <span className="w-full text-[10px] text-slate-500 sm:w-auto">呼叫模型可能產生費用</span>
+              <span className="w-full text-[10px] text-slate-500 sm:w-auto">Intel GNAI provider · 呼叫模型可能產生費用</span>
             </div>
 
             {activeUsage && (
