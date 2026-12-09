@@ -102,6 +102,12 @@ export function addCharacterStudioAsset(asset: CharacterRecord): CharacterRecord
   return next;
 }
 
+export function removeCharacterStudioAsset(assetId: string): CharacterRecord[] {
+  const remaining = loadCharacters().filter((item) => item.builtIn || item.id !== assetId);
+  persistCharacterLibrary(remaining);
+  return remaining;
+}
+
 const CATEGORY_LABELS: Record<StudioCategory,string> = {
   character: '角色', background: '背景', item: '物品', other: '其他資產',
 };

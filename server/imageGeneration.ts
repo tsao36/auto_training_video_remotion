@@ -1,4 +1,17 @@
+import * as tls from 'node:tls';
 import { isImageGenerationModel, ImageGenerationModel } from '../src/utils/imageGeneration';
+
+const systemCaTls = tls as typeof tls & {
+  getCACertificates?: (type: 'default' | 'system') => string[];
+  setDefaultCACertificates?: (certificates: string[]) => void;
+};
+
+if (systemCaTls.getCACertificates && systemCaTls.setDefaultCACertificates) {
+  systemCaTls.setDefaultCACertificates([
+    ...systemCaTls.getCACertificates('default'),
+    ...systemCaTls.getCACertificates('system'),
+  ]);
+}
 
 interface GenerateImageOptions {
   baseUrl: string;

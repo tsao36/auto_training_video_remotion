@@ -1,8 +1,8 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowRight, Check, Search, Sparkles, Upload, X } from 'lucide-react';
-import { addCharacterStudioAsset, CharacterPreview, CharacterRecord, getCharacterStudioLibrary } from './CharacterStudio';
+import { ArrowRight, Check, Search, Sparkles, Trash2, Upload, X } from 'lucide-react';
+import { addCharacterStudioAsset, CharacterPreview, CharacterRecord, getCharacterStudioLibrary, removeCharacterStudioAsset } from './CharacterStudio';
 import type { SceneSpec } from '../types/training';
-import { getCharacterStudioObjectPaths, getStudioObjectSourceKey, type IllustratedProp } from '../utils/illustratedBoard';
+import { getCharacterStudioObjectPaths, getIllustratedObjectCatalogEntry, getStudioObjectSourceKey, type IllustratedProp } from '../utils/illustratedBoard';
 import { Person } from '../remotion/components/EverydayTableau';
 import { IMAGE_GENERATION_MODELS, ImageGenerationModel } from '../utils/imageGeneration';
 import { DEFAULT_GNAI_CONFIG } from '../utils/llmConfigStorage';
@@ -116,6 +116,21 @@ export const RemotionObjectManagerModal: React.FC<RemotionObjectManagerModalProp
   const uploadInputRef = useRef<HTMLInputElement>(null);
   const activeUsage = usages.find((usage) => usage.sourceKey === activeKey);
 
+  const deleteAsset = (asset: CharacterRecord) => {
+    if (asset.builtIn) return;
+    if (!window.confirm(`確定要刪除「${asset.name}」？`)) return;
+    const remaining = removeCharacterStudioAsset(asset.id);
+    setCharacters(remaining);
+    setSelectedAssets((current) => {
+      const next = { ...current };
+      Object.entries(next).forEach(([sourceKey, assetId]) => {
+        if (assetId === asset.id) delete next[sourceKey];
+      });
+      return next;
+    });
+    setUploadMessage(`已刪除資產「${asset.name}」。`);
+  };
+
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape' && !savingDraft) onClose();
@@ -190,7 +205,12 @@ export const RemotionObjectManagerModal: React.FC<RemotionObjectManagerModalProp
     if (!activeUsage || generatingImage) return;
     const scene = scenes[activeUsage.scenes[0]];
     if (!scene) return;
-    const sceneContext = [
+    const isObject = activeUsage.kind === 'object';
+    const catalogDescription = getIllustratedObjectCatalogEntry(activeUsage.objectId)?.description;
+    const subject = isObject && activeUsage.label.trim() === '桌面'
+      ? 'a physical desk or table (furniture), with a tabletop and legs; not a person or a computer desktop interface'
+      : catalogDescription || activeUsage.label;
+    const sceneContext = isObject ? '' : [
       scene.illustratedBoard?.setting,
       scene.title,
       scene.script,
@@ -199,9 +219,11 @@ export const RemotionObjectManagerModal: React.FC<RemotionObjectManagerModalProp
     ].filter(Boolean).join('\n');
     const prompt = [
       'Create one polished, production-ready isolated asset for a technical training video.',
-      `Subject: ${activeUsage.label}.`,
-      `Asset type: ${activeUsage.kind === 'character' ? 'recognizable full-body character illustration' : 'recognizable technical object illustration'}.`,
-      `Scene context:\n${sceneContext}`,
+      `Required subject: ${subject}.`,
+      `Asset type: ${isObject ? 'one recognizable inanimate object illustration' : 'one recognizable full-body character illustration'}.`,
+      ...(isObject
+        ? ['Show only the specified object. Do not include any person, human, face, body, character, or other object. Keep the object centered and clearly recognizable.']
+        : [`Scene context:\n${sceneContext}`]),
       'Use a clean editorial vector-illustration style with precise silhouette, refined details, balanced proportions, and a restrained warm-neutral palette with one cyan accent. Transparent background. Center the complete subject with generous safe margin. No text, letters, labels, watermark, frame, shadow backdrop, or extra objects.',
     ].join('\n');
 
@@ -406,13 +428,20 @@ export const RemotionObjectManagerModal: React.FC<RemotionObjectManagerModalProp
                   const selected = selectedAssets[activeKey] === asset.id;
                   const alreadyUsed = !selectedAssets[activeKey] && currentAsset?.id === asset.id;
                   return (
-                    <button key={asset.id} type="button" aria-pressed={selected || alreadyUsed} onClick={() => { setSelectedAssets((current) => ({ ...current, [activeKey]: asset.id })); setSaveError(''); }} className={`group overflow-hidden border text-left transition focus-visible:outline focus-visible:outline-2 focus-visible:outline-cyan-400 ${selected ? 'border-cyan-400 bg-cyan-500/[0.08]' : 'border-slate-800 bg-slate-950/35 hover:border-slate-600'}`}>
+                    <div key={asset.id} className={`group relative overflow-hidden border text-left transition ${selected ? 'border-cyan-400 bg-cyan-500/[0.08]' : 'border-slate-800 bg-slate-950/35 hover:border-slate-600'}`}>
+                      {!asset.builtIn && (
+                        <button type="button" onClick={() => deleteAsset(asset)} aria-label={`刪除資產 ${asset.name}`} title={`刪除資產 ${asset.name}`} className="absolute right-2 top-2 z-10 grid h-8 w-8 place-items-center border border-slate-700 bg-slate-950/90 text-slate-300 hover:border-red-500/70 hover:text-red-300">
+                          <Trash2 className="h-4 w-4" />
+                        </button>
+                      )}
+                      <button type="button" aria-pressed={selected || alreadyUsed} onClick={() => { setSelectedAssets((current) => ({ ...current, [activeKey]: asset.id })); setSaveError(''); }} className="block w-full text-left focus-visible:outline focus-visible:outline-2 focus-visible:outline-cyan-400">
                       <div className="h-[120px] overflow-hidden border-b border-slate-800"><CharacterPreview character={asset} /></div>
                       <div className="flex items-center justify-between gap-2 px-2.5 py-2">
                         <span className="min-w-0"><span className="block truncate text-xs font-semibold text-slate-100">{asset.name}</span><span className="mt-0.5 block truncate text-[10px] text-slate-500">{CATEGORY_LABELS[asset.category || 'character']} · {asset.role}</span></span>
                         <span className={`shrink-0 rounded-sm px-2 py-1 text-[10px] font-bold ${selected ? 'bg-cyan-400 text-slate-950' : alreadyUsed ? 'border border-slate-700 text-slate-400' : 'border border-cyan-500/40 text-cyan-200 group-hover:bg-cyan-500/10'}`}>{selected ? <Check className="h-3.5 w-3.5" /> : alreadyUsed ? '目前使用' : '選擇'}</span>
                       </div>
-                    </button>
+                      </button>
+                    </div>
                   );
                 })}
               </div>
