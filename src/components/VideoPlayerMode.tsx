@@ -1,3 +1,4 @@
+import {projectFrames} from '../utils/teachingTimeline';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Player, PlayerRef } from '@remotion/player';
 import { preloadAudio } from '@remotion/preload';
@@ -295,7 +296,7 @@ export const VideoPlayerMode: React.FC<VideoPlayerModeProps> = ({
 
   const totalSeconds = useMemo(() => {
     if (!loadedProject) return currentSummary?.totalDurationSeconds ?? 0;
-    return loadedProject.scenes.reduce((sum, s) => sum + s.durationSeconds, 0);
+    return projectFrames(loadedProject.scenes, VIDEO_FPS) / VIDEO_FPS;
   }, [loadedProject, currentSummary]);
 
   const totalFrames = Math.max(VIDEO_FPS, Math.round(totalSeconds * VIDEO_FPS));

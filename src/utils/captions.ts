@@ -1,3 +1,4 @@
+import {sceneTimeline} from './teachingTimeline';
 import { parseSrt } from '@remotion/captions';
 import type { Caption } from '@remotion/captions';
 import type { SceneSpec } from '../types/training';
@@ -281,15 +282,15 @@ export function generateProjectCaptions(scenes: SceneSpec[]): Array<Caption & { 
     const durationSeconds = scene.tts?.actualDurationSec && scene.tts.actualDurationSec > 0
       ? scene.tts.actualDurationSec
       : scene.durationSeconds;
-    const captions = normalizeSceneCaptions(scene, durationSeconds);
+    const captions = scene.beats?.length && scene.captions?.length ? scene.captions : normalizeSceneCaptions(scene, durationSeconds);
     const sceneCaptions = captions.map((caption) => ({
       ...caption,
       sceneId: scene.id,
-      startMs: caption.startMs + offsetMs,
-      endMs: caption.endMs + offsetMs,
+      startMs: caption.startMs + Math.round(offsetMs),
+      endMs: caption.endMs + Math.round(offsetMs),
       timestampMs: (caption.timestampMs ?? caption.startMs + Math.floor((caption.endMs - caption.startMs) / 2)) + offsetMs,
     }));
-    offsetMs += Math.round(durationSeconds * 1000);
+    offsetMs += sceneTimeline(scene).frames * 1000 / 30;
     return sceneCaptions;
   });
 }

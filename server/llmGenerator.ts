@@ -1,3 +1,4 @@
+import {cueIds,narrationSeconds} from '../src/utils/teachingTimeline';
 import fs from 'node:fs';
 import {diagnoseIllustratedBoard,getIllustratedObjectCatalogPrompt,parseIllustratedBoard} from '../src/utils/illustratedBoard';
 import type {SceneCheckpoint,StageEvent} from '../src/utils/illustratedStages';
@@ -97,7 +98,17 @@ function parseIllustratedScript(value:unknown,count:number,language:ContentLangu
     const script=typeof scene.script==='string'?applyDeterministicRegionalFixes(scene.script.trim(),language).text:'';
     if(!title||title.length>24)issues.push(`第 ${index+1} 幕 title ${title?`超過 24 字（收到 ${title.length} 字）`:'缺少或空白'}`);
     if(!script)issues.push(`第 ${index+1} 幕 script（旁白）缺少或空白`);
-    return {title,script,visualIntent:typeof scene.visualIntent==='string'?scene.visualIntent:undefined};
+    const ids=cueIds((script.match(/[^。！？!?\n]+(?:[。！？!?]+|$)/gu)??[script]).map(text=>({text,startMs:0,endMs:1,timestampMs:null,confidence:null})));
+    const beats:NonNullable<SceneSpec['beats']>=[];
+    for(const entry of (Array.isArray(scene.beats)?scene.beats:[]).slice(0,8)){
+      const item=record(entry), kind=item.kind;
+      if(kind!=='diagram'&&kind!=='photo'&&kind!=='footage'&&kind!=='question'&&kind!=='answer')continue;
+      if(typeof item.label!=='string'||!item.label.trim())continue;
+      const cue=typeof item.cueId==='string'?item.cueId:typeof item.sentence==='number'&&item.sentence>1?ids[item.sentence-1]??`unbound:${item.sentence}`:undefined;
+      beats.push({id:`beat-${index+1}-${beats.length+1}`,kind,label:item.label.trim().slice(0,160),cueId:cue,deviceId:typeof item.deviceId==='string'?item.deviceId.slice(0,72):undefined,...(kind==='question'||kind==='answer'?{holdSeconds:Math.max(1,Math.min(20,Number(item.holdSeconds)||3))}:{})});
+      if(kind==='diagram'&&['idle','advertising','connected'].includes(String(item.linkState)))Object.assign(beats[beats.length-1],{linkState:item.linkState,peerId:typeof item.peerId==='string'?item.peerId.slice(0,72):undefined});
+    }
+    return {title,script,visualIntent:typeof scene.visualIntent==='string'?scene.visualIntent:undefined,...(beats.length?{beats}:{})};
   });
   if(issues.length)throw Error(issues.join('；'));
   return {title,scenes,audience:typeof plan.audience==='string'?plan.audience.trim().slice(0,120):''};
@@ -111,7 +122,9 @@ export async function generateIllustratedPlan(topic:string, duration:number, con
   const count=Math.max(3,Math.round(duration/10));
   if(redraw&&(!resume?.script||!Number.isInteger(redraw.sceneNumber)||redraw.sceneNumber<1||redraw.sceneNumber>count||resume.boards?.[redraw.sceneNumber]))throw Error('只能重畫草稿中尚未通過的有效幕次。');
   async function generate(stage:'script'|'boards',system:string,input:string,detail:string,scope:Partial<StageEvent>={}){
+    if(stage==='script')system+=' Include editable beats in scenes where useful: beats:[{kind,label,sentence,deviceId,holdSeconds}]. Choose photo for identification, footage for a physical action, diagram for invisible state transitions. Use the same deviceId across scenes. Never invent media URLs or claim footage is experimental evidence. sentence is the 1-based narration sentence where a visual begins. For a diagnostic decision add a short question then a separate answer, both after speech, each with a reading hold in seconds. Budget speech AND holds inside the requested running time. Keep all labels in the selected language.';
     const model=models[stage]?.trim() || await selectLlmModelForStage('multi-scene-planning',cfg,system+'\n'+input);
+    if(stage==='script')system+=' For device communication diagrams also supply peerId and linkState: idle, advertising (no established link), or connected. Only show a link when established.';
     report({stage,model,detail,...scope});
     return callChatCompletionJson({...cfg,model,baseUrl:getGnaiModelBaseUrl(model,cfg.baseUrl)},system,input,LLM_REQUEST_TIMEOUT_MS,{allowFallback:!models[stage],onFallback:next=>report({stage,model:next,detail:`${model} 無法使用，改用 ${next}`,...scope})});
   }
@@ -167,6 +180,7 @@ export async function generateIllustratedPlan(topic:string, duration:number, con
         }
         batch.forEach((s,i)=>{const index=offset+i,board=parsed[i],durationSeconds=Math.round((index+1)*duration/count)-Math.round(index*duration/count);
           scenes.push({id:`illustration-${index+1}`,index,title:s.title,subtitle:board.setting,domain:'debug-logic',template:'element-composed',durationSeconds,keyPoints:[board.before,board.after],script:s.script,visualDescription:`${board.setting}：${board.props.map(prop=>prop.label).join('、')}。${board.before} → ${board.after}`,illustratedBoard:board,captions:generateCaptionsFromScript(s.script,durationSeconds),tts:{provider:'openformosa',status:'idle',voiceId:'formosa-pro-tw',speed:1},animation:{motionStyle:'smooth-sweep',effect:'cascade-reveal',showSubtitles:true,showProgressHud:false,accentColor:'#488579'}});
+          if(s.beats?.length){const scene=scenes[scenes.length-1];scene.beats=s.beats;scene.captions=generateCaptionsFromScript(scene.script,narrationSeconds(scene));}
         });break;
       }catch(error){problem=error instanceof Error?error.message:'無效分鏡';if(!problem.startsWith('第 '))report({stage:'boards',detail:problem,state:'error',sceneNumbers:pending.map(index=>offset+index+1)});if(attempt===1)throw Error(`未完成分鏡（第 ${pending.map(index=>offset+index+1).join('、')} 幕）：${problem}`);}
     }

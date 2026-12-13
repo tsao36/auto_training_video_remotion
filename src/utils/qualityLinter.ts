@@ -1,3 +1,4 @@
+import {narrationSeconds,sceneTimeline} from './teachingTimeline';
 import {
   DEFAULT_CONTENT_LANGUAGE,
   getContentLanguage,
@@ -294,10 +295,19 @@ export function evaluateProjectQuality(
       });
     }
 
-    const effectiveDurationSec =
-      scene.tts?.actualDurationSec && scene.tts.actualDurationSec > 0
-        ? scene.tts.actualDurationSec
-        : duration;
+    const effectiveDurationSec = narrationSeconds(scene);
+    if(scene.beats?.length){
+      const {missing,frames}=sceneTimeline(scene);
+      const warn=(code:string,message:string)=>issues.push({level:'warning',code,message,sceneIndex:index,sceneId:scene.id});
+      if(frames/30>duration+.05)warn('teaching-over-budget',`第 ${sceneNo} 幕包含練習共 ${(frames/30).toFixed(1)} 秒，已超出 ${duration} 秒目標。`);
+      for(const beat of scene.beats){
+        if(missing.includes(beat.id))warn('teaching-anchor-missing',`「${beat.label}」原句已變更，請重新選取句段。`);
+        if(beat.kind!=='photo'&&beat.kind!=='footage')continue;
+        if(!beat.media?.url)warn('teaching-media-missing',`「${beat.label}」尚未指定${beat.kind==='photo'?'照片':'實拍'}，目前沿用底圖。`);
+        else if(!beat.media.credit||!beat.media.license)warn('teaching-credit-missing',`「${beat.label}」缺少署名或授權。`);
+        if(beat.media?.outSec!==undefined && beat.media.outSec<=(beat.media.inSec??0))warn('teaching-invalid-trim',`「${beat.label}」出點應晚於入點。`);
+      }
+    }
     const lastCaptionEndMs = scene.captions?.at(-1)?.endMs ?? 0;
     if (
       effectiveDurationSec > 0 &&

@@ -292,7 +292,7 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
     scene.animation.effect || 'signal-pulse'
   );
   const currentMs = (localFrame / fps) * 1000;
-  const activeCaption = getActiveCaption(scene.captions || [], currentMs);
+  const activeCaption = scene.beats?.length ? scene.captions?.filter(cue=>cue.startMs<=currentMs&&cue.endMs>currentMs).at(-1) : getActiveCaption(scene.captions || [], currentMs);
   const poppingTermsEnabled = shouldUsePoppingTechnicalTerms(scene);
   const timedTechnicalTerms = poppingTermsEnabled
     ? getTimedTechnicalTerms(scene.captions || [], currentMs, technicalTermsWhitelist)
@@ -300,7 +300,7 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
   const cueStartFrame = activeCaption
     ? Math.round((activeCaption.startMs / 1000) * fps)
     : Math.round(activeCue.startRatio * sceneTotalFrames);
-  const activeSubtitleText = activeCaption?.text.trim() || activeCue.sentences[0]?.trim() || scene.script;
+  const activeSubtitleText = activeCaption?.text.trim() || (scene.beats?.length ? '' : activeCue.sentences[0]?.trim() || scene.script);
   const visibleSubtitleText = activeSubtitleText;
   const sentenceLocalFrame = Math.max(0, localFrame - cueStartFrame);
   const subSpring = spring({

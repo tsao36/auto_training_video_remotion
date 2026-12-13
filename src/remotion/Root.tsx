@@ -1,3 +1,4 @@
+import {projectFrames} from '../utils/teachingTimeline';
 import React from 'react';
 import { Composition } from 'remotion';
 import { TARGET_TOTAL_FRAMES, VIDEO_FPS } from '../types/training';
@@ -29,15 +30,8 @@ export const RemotionRoot: React.FC = () => {
       }}
       calculateMetadata={({ props }) => {
         const typed = props as unknown as TechTrainingVideoProps;
-        const totalSec = (typed.scenes || []).reduce((sum, scene) => {
-          const actualDuration = scene.tts?.actualDurationSec;
-          const effectiveDuration = actualDuration && actualDuration > 0
-            ? actualDuration
-            : scene.durationSeconds || 0;
-          return sum + effectiveDuration;
-        }, 0);
         return {
-          durationInFrames: Math.max(VIDEO_FPS, Math.round((totalSec || 600) * VIDEO_FPS)),
+          durationInFrames: projectFrames(typed.scenes || [], VIDEO_FPS) || TARGET_TOTAL_FRAMES,
           fps: VIDEO_FPS,
           width: 1920,
           height: 1080,

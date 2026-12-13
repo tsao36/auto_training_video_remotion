@@ -1,3 +1,4 @@
+import {projectFrames,sceneTimeline} from './teachingTimeline';
 import type { RenderedVideoRecord, TrainingProject } from '../types/training';
 import { generateProjectCaptions, serializeCaptions } from './captions';
 import { captureSeriesTemplate } from './seriesTemplates';
@@ -62,9 +63,7 @@ export async function buildProjectExportZip(params: {
   const vtt = serializeCaptions(captions, 'vtt');
   let elapsedSeconds = 0;
   const chapters = project.scenes.map((scene) => {
-    const seconds = scene.tts?.actualDurationSec && scene.tts.actualDurationSec > 0
-      ? Math.round(scene.tts.actualDurationSec)
-      : scene.durationSeconds;
+    const seconds = sceneTimeline(scene).frames/30;
     const chapter = { seconds: elapsedSeconds, title: scene.chapterTitle || scene.title };
     elapsedSeconds += seconds;
     return chapter;
@@ -148,10 +147,7 @@ export async function buildProjectExportZip(params: {
       id: project.id,
       title: project.title,
       sceneCount: project.scenes.length,
-      durationSeconds: project.scenes.reduce((sum, scene) =>
-        sum + (scene.tts?.actualDurationSec && scene.tts.actualDurationSec > 0
-          ? scene.tts.actualDurationSec
-          : scene.durationSeconds), 0),
+      durationSeconds: projectFrames(project.scenes)/30,
     },
     files: [...files, 'manifest.json'],
     assets: assetRecords,

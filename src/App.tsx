@@ -1,3 +1,5 @@
+import {projectFrames, sceneTimeline, replaceTeachingMedia} from './utils/teachingTimeline';
+import {TeachingBeatEditor} from './components/TeachingBeatEditor';
 import {IllustratedReviewDialog} from './components/IllustratedReviewDialog';
 import {readIllustratedPlan,sceneCheckpoint,type StageEvent} from './utils/illustratedStages';
 import {illustratedRevision} from './utils/illustratedReview';
@@ -407,7 +409,7 @@ export function App() {
   const isSelectedSceneTtsRendering = selectedScene?.tts.status === 'generating';
 
   const totalSeconds = useMemo(
-    () => project.scenes.reduce((sum, s) => sum + s.durationSeconds, 0),
+    () => projectFrames(project.scenes, VIDEO_FPS) / VIDEO_FPS,
     [project.scenes]
   );
   const totalFrames = Math.max(VIDEO_FPS, Math.round(totalSeconds * VIDEO_FPS));
@@ -417,7 +419,7 @@ export function App() {
     let acc = 0;
     for (const s of project.scenes) {
       starts.push(acc);
-      acc += Math.round(s.durationSeconds * VIDEO_FPS);
+      acc += sceneTimeline(s, VIDEO_FPS).frames;
     }
     return starts;
   }, [project.scenes]);
@@ -522,6 +524,7 @@ export function App() {
         if (index !== idx) return scene;
         const next = { ...scene, ...patch };
         const storyboardChanged = [
+          'beats',
           'visualDescription',
           'diagramData',
           'remotionPrimitives',
@@ -958,7 +961,7 @@ export function App() {
           i === idx
             ? {
                 ...sc,
-                durationSeconds: actualDur
+                durationSeconds: actualDur && !sc.beats?.length
                   ? Math.max(3, Math.ceil(actualDur + 0.5))
                   : sc.durationSeconds,
                 captions: Array.isArray(data.captions) ? data.captions : sc.captions,
@@ -1078,7 +1081,7 @@ export function App() {
                   i === idx
                     ? {
                         ...sc,
-                        durationSeconds: actualDur
+                        durationSeconds: actualDur && !sc.beats?.length
                           ? Math.max(3, Math.ceil(actualDur + 0.5))
                           : sc.durationSeconds,
                         captions: Array.isArray(data.captions) ? data.captions : sc.captions,
@@ -2488,7 +2491,7 @@ export function App() {
                       >
                         語音實測: {selectedScene.tts.actualDurationSec.toFixed(1)}s
                         {selectedScene.durationSeconds < selectedScene.tts.actualDurationSec
-                          ? ' (會截斷!)'
+                          ? '（超出目標，保留完整語音）'
                           : ''}
                       </span>
                       {selectedScene.durationSeconds < selectedScene.tts.actualDurationSec && (
@@ -2509,6 +2512,7 @@ export function App() {
                       )}
                     </div>
                   ) : null}
+                  <TeachingBeatEditor key={selectedScene.id} scene={selectedScene} onSeek={frame=>{playerRef.current?.pause();playerRef.current?.seekTo(sceneStartFrames[selectedSceneIdx]+frame);}} onChange={beats=>updateScene(selectedSceneIdx,{beats})} onMedia={(id,media,shared)=>setProject(prev=>({...prev,scenes:replaceTeachingMedia(prev.scenes,selectedScene.id,id,media,shared),productionReview:prev.productionReview?{...prev.productionReview,final:{status:'pending'}}:undefined}))}/>
                   </div>
                   <div>
                     <label htmlFor="scene-tts-provider" className="block text-[11px] font-semibold text-slate-400 mb-1">
@@ -3614,7 +3618,7 @@ export function App() {
           setSelectedSceneIdx(idx);
           const frameOffset = project.scenes
             .slice(0, idx)
-            .reduce((sum, s) => sum + Math.max(30, Math.round(s.durationSeconds * VIDEO_FPS)), 0);
+            .reduce((sum, s) => sum + sceneTimeline(s, VIDEO_FPS).frames, 0);
           playerRef.current?.seekTo(frameOffset);
         }}
       />

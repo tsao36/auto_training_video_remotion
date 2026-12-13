@@ -9,12 +9,12 @@ interface ImportManifest {
   assets?: Array<{ originalUrl: string; archivePath: string; bytes: number }>;
 }
 
-const LOCAL_ASSET_PREFIXES = ['/audio/', '/music/', '/pptx-media/'] as const;
+const LOCAL_ASSET_PREFIXES = ['/audio/', '/music/', '/pptx-media/', '/reference-images/'] as const;
 const MAX_ENTRIES = 250;
 const MAX_EXTRACTED_BYTES = 500 * 1024 * 1024;
 const MAX_JSON_BYTES = 10 * 1024 * 1024;
 const MAX_SCENES = 500;
-const SAFE_ARCHIVE_PATH = /^assets\/(audio|music|pptx-media)\/[a-zA-Z0-9._-]+$/;
+const SAFE_ARCHIVE_PATH = /^assets\/(audio|music|pptx-media|reference-images)\/[a-zA-Z0-9._-]+$/;
 
 function collectLocalAssetUrls(value: unknown, found = new Set<string>()): Set<string> {
   if (typeof value === 'string' && LOCAL_ASSET_PREFIXES.some((prefix) => value.startsWith(prefix))) {

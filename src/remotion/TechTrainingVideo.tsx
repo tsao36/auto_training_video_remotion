@@ -1,3 +1,5 @@
+import {sceneTimeline} from '../utils/teachingTimeline';
+import {TeachingLayer} from './components/TeachingLayer';
 import React, { useMemo } from 'react';
 import { AbsoluteFill, Audio, Series, useCurrentFrame, useVideoConfig } from 'remotion';
 import { BackgroundMusicConfig, ContentLanguage, Scene3dMode, SceneSpec, VideoCaptionStyle, VideoThemeId } from '../types/training';
@@ -50,7 +52,7 @@ export const TechTrainingVideo: React.FC<TechTrainingVideoProps> = ({
       : scene.durationSeconds;
     return {
       ...scene,
-      captions: normalizeSceneCaptions(scene, effectiveDuration),
+      captions: scene.beats?.length && scene.captions?.length ? scene.captions : normalizeSceneCaptions(scene, effectiveDuration),
     };
   }), [fps, scenes]);
 
@@ -61,7 +63,8 @@ export const TechTrainingVideo: React.FC<TechTrainingVideoProps> = ({
           const effectiveDuration = scene.tts.actualDurationSec && scene.tts.actualDurationSec > 0
             ? scene.tts.actualDurationSec
             : scene.durationSeconds;
-          const sceneFrames = Math.max(30, Math.round(effectiveDuration * fps));
+          const timeline = sceneTimeline(scene, fps);
+          const sceneFrames = timeline.frames;
           const resolvedAudio =
             scene.tts.audioUrl && scene.tts.status === 'ready'
               ? scene.tts.audioUrl.startsWith('http')
@@ -107,6 +110,7 @@ export const TechTrainingVideo: React.FC<TechTrainingVideoProps> = ({
                   videoTheme={videoTheme}
                   technicalTermsWhitelist={approvedTechnicalTerms}
                 />
+                <TeachingLayer timeline={timeline} assetBase={audioBaseUrl}/>
                 {resolvedAudio && <Audio src={resolvedAudio} />}
               </AbsoluteFill>
             </Series.Sequence>

@@ -1,0 +1,31 @@
+import {useState} from 'react';
+import {Plus,Trash2,SkipForward} from 'lucide-react';
+import type {SceneSpec,TeachingBeat} from '../types/training';
+import {cueIds,sceneTimeline} from '../utils/teachingTimeline';
+
+const names={diagram:'圖解',photo:'照片',footage:'實拍',question:'思考題',answer:'揭答'};
+const input='min-w-0 w-full rounded border border-slate-600 bg-slate-900 p-2 text-sm text-white';
+export function TeachingBeatEditor({scene,onChange,onMedia,onSeek}:{scene:SceneSpec;onChange:(beats:TeachingBeat[])=>void;onMedia:(id:string,media:TeachingBeat['media'],shared:boolean)=>void;onSeek:(frame:number)=>void}){
+  const [kind,setKind]=useState<TeachingBeat['kind']>('diagram'),[notice,setNotice]=useState(''),[busy,setBusy]=useState(false);
+  const beats=scene.beats??[], cues=cueIds(scene.captions??[]), timeline=sceneTimeline(scene);
+  const update=(id:string,patch:Partial<TeachingBeat>)=>onChange(beats.map(beat=>beat.id===id?{...beat,...patch}:beat));
+  return <details className="my-3 border-y border-slate-700 py-2"><summary className="cursor-pointer text-sm font-semibold text-slate-200">教學分鏡 · {beats.length} 鏡</summary>
+    <div className="mt-3 flex gap-2"><select aria-label="新增鏡頭類型" className={input} value={kind} onChange={e=>setKind(e.target.value as TeachingBeat['kind'])}>{Object.entries(names).map(([key,name])=><option key={key} value={key}>{name}</option>)}</select><button type="button" title="新增鏡頭" aria-label="新增鏡頭" onClick={()=>onChange([...beats,{id:crypto.randomUUID(),kind,label:names[kind],...(kind==='answer'||kind==='question'?{holdSeconds:3}:{})}])}><Plus size={18}/></button></div>
+    {beats.map((beat,index)=>{
+      const hold=beat.kind==='question'||beat.kind==='answer', media=beat.media??{url:'',credit:''};
+      const changeMedia=(patch:Partial<typeof media>)=>update(beat.id,{media:{...media,...patch}});
+      return <fieldset key={beat.id} className="mt-3 grid gap-2 border-t border-slate-700 py-2 text-xs text-slate-300"><legend>{index+1} · {names[beat.kind]}</legend><div className="flex gap-2"><input aria-label="鏡頭文字" className={input} value={beat.label} onChange={e=>update(beat.id,{label:e.target.value})}/><button type="button" aria-label="刪除鏡頭" title="刪除鏡頭" onClick={()=>onChange(beats.filter(item=>item.id!==beat.id))}><Trash2 size={16}/></button></div>
+      <button type="button" title="跳到鏡頭起始格" aria-label={`預覽第 ${index+1} 鏡`} disabled={timeline.missing.includes(beat.id)} className="justify-self-start text-cyan-300" onClick={()=>onSeek(timeline.events.find(event=>event.beat.id===beat.id)?.frame??0)}><SkipForward size={16}/></button>
+      {hold?<label>停留秒數<input className={input} type="number" min="0.1" step="0.1" value={beat.holdSeconds??3} onChange={e=>update(beat.id,{holdSeconds:Math.max(.1,Number(e.target.value))})}/></label>:<label>切換句段<select className={input} value={beat.cueId??''} onChange={e=>update(beat.id,{cueId:e.target.value||undefined})}><option value="">幕首</option>{beat.cueId&&!cues.includes(beat.cueId)&&<option value={beat.cueId}>{timeline.missing.includes(beat.id)?'原句已變更，請重新選取':beat.cueId.slice(0,beat.cueId.lastIndexOf('#'))}</option>}{cues.map((id,i)=><option key={id} value={id}>{scene.captions?.[i].text}</option>)}</select></label>}
+      {!hold&&<label>設備 ID<input className={input} value={beat.deviceId??''} onChange={e=>update(beat.id,{deviceId:e.target.value})}/></label>}
+      {beat.kind==='diagram'&&<><label>對端設備<input className={input} value={beat.peerId??''} onChange={e=>update(beat.id,{peerId:e.target.value})}/></label><label>鏈路狀態<select className={input} value={beat.linkState??''} onChange={e=>update(beat.id,{linkState:e.target.value as TeachingBeat['linkState']||undefined})}><option value="">沿用場景</option><option value="idle">無連線</option><option value="advertising">廣播</option><option value="connected">已連線</option></select></label></>}
+      {(beat.kind==='photo'||beat.kind==='footage')&&<>
+      <label>上傳{names[beat.kind]}<input className={input} type="file" disabled={busy} accept={beat.kind==='photo'?'image/jpeg,image/png,image/webp':'video/mp4'} onChange={async e=>{const file=e.target.files?.[0];if(!file)return;setBusy(true);setNotice('');try{const form=new FormData();form.append('media',file);const reply=await fetch('/api/teaching-media',{method:'POST',body:form});if(!reply.ok)throw Error('上傳失敗：請確認格式及 50 MB 大小限制');const data=await reply.json();if(data.kind!==beat.kind)throw Error('素材與鏡頭類型不符');onMedia(beat.id,{...media,url:data.url},false);}catch(error){setNotice(String(error));}finally{setBusy(false);}}}/></label>
+      {(['url','credit','license','source'] as const).map((field,i)=><label key={field}>{['素材網址','署名','授權','來源頁面'][i]}<input className={input} value={media[field]??''} onChange={e=>changeMedia({[field]:e.target.value})}/></label>)}
+      <label>構圖<select className={input} value={media.fit??'contain'} onChange={e=>changeMedia({fit:e.target.value as 'contain'|'cover'})}><option value="contain">完整顯示</option><option value="cover">填滿裁切</option></select></label>
+      {beat.kind==='footage'&&<>{(['inSec','outSec'] as const).map((field,i)=><label key={field}>{i?'出點（秒）':'入點（秒）'}<input className={input} type="number" min="0" step="0.1" value={media[field]??''} onChange={e=>changeMedia({[field]:e.target.value===''?undefined:Math.max(0,Number(e.target.value))})}/></label>)}<label><input type="checkbox" checked={media.muted!==false} onChange={e=>changeMedia({muted:e.target.checked})}/> 靜音</label></>}
+      <label><input type="checkbox" checked={!!media.evidence} onChange={e=>changeMedia({evidence:e.target.checked})}/> 此素材為本次實驗紀錄</label>
+      <button type="button" disabled={!beat.deviceId||!media.url} className="justify-self-start text-cyan-300 disabled:text-slate-500" onClick={()=>onMedia(beat.id,media,true)}>將素材套用至所有同 ID 的{names[beat.kind]}鏡頭</button></>}
+      </fieldset>;
+    })}<output className="text-xs text-amber-300">{notice|| (timeline.frames/30>scene.durationSeconds?`顯示 ${(timeline.frames/30).toFixed(1)} 秒，超出本幕目標 ${scene.durationSeconds} 秒`:'')}</output></details>;
+}

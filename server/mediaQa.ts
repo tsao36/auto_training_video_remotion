@@ -1,8 +1,145 @@
+import {sceneTimeline} from '../src/utils/teachingTimeline';
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
-import { MediaQaResult } from '../src/types/training';
+import path from 'node:path';
+import {
+  MediaQaResult,
+  SceneSpec,
+  SceneVisualQaResult,
+  VisualQaResult,
+  VIDEO_FPS,
+} from '../src/types/training';
 
 export const SILENCE_THRESHOLD_DB = -60;
+
+export interface SceneSnapshotTask {
+  sceneIndex: number;
+  sceneId: string;
+  title: string;
+  frame: number;
+  visualDescription: string;
+  script: string;
+}
+
+export function buildSceneSnapshotTasks(scenes: SceneSpec[]): SceneSnapshotTask[] {
+  let cursor = 0;
+  return scenes.flatMap((scene, sceneIndex) => {
+    const {frames,events} = sceneTimeline(scene, VIDEO_FPS);
+    const start = cursor;
+    const task: SceneSnapshotTask = {
+      sceneIndex,
+      sceneId: scene.id,
+      title: scene.title || `Scene ${sceneIndex + 1}`,
+      frame: cursor + Math.floor(frames / 2),
+      visualDescription: scene.visualDescription?.trim() || '',
+      script: scene.script,
+    };
+    cursor += frames;
+    const offsets = new Set([task.frame - start]);
+    for (const {frame} of events) for (const offset of [frame-1,frame]) if (offset >= 0 && offset < frames) offsets.add(offset);
+    return [...offsets].sort((a,b)=>a-b).map(offset=>({...task,frame:start+offset,visualDescription:events.filter(event=>event.frame<=offset).at(-1)?.beat.label || task.visualDescription}));
+  });
+}
+
+export interface SceneSnapshotAiVerdict {
+  passed: boolean;
+  score: number;
+  summary: string;
+  mismatches: string[];
+  model?: string;
+}
+
+export interface InspectSceneVisualsOptions {
+  scenes: SceneSpec[];
+  snapshotDirectory: string;
+  snapshotUrlBase: string;
+  captureSnapshot: (task: SceneSnapshotTask, outputPath: string) => Promise<void>;
+  evaluateSnapshot: (task: SceneSnapshotTask, imagePath: string) => Promise<SceneSnapshotAiVerdict>;
+}
+
+export async function inspectSceneVisuals(
+  options: InspectSceneVisualsOptions
+): Promise<VisualQaResult> {
+  fs.mkdirSync(options.snapshotDirectory, { recursive: true });
+  const tasks = buildSceneSnapshotTasks(options.scenes);
+  const results: SceneVisualQaResult[] = [];
+
+  for (const task of tasks) {
+    const safeSceneId = (task.sceneId || `scene-${task.sceneIndex + 1}`)
+      .replace(/[^a-zA-Z0-9_-]/g, '');
+    const fileName = `${String(task.sceneIndex + 1).padStart(3, '0')}-${safeSceneId}${options.scenes[task.sceneIndex].beats?.length ? `-${task.frame}` : ''}.png`;
+    const imagePath = path.join(options.snapshotDirectory, fileName);
+    const snapshotUrl = `${options.snapshotUrlBase.replace(/\/$/, '')}/${fileName}`;
+
+    try {
+      await options.captureSnapshot(task, imagePath);
+      if (!task.visualDescription) {
+        results.push({
+          sceneIndex: task.sceneIndex,
+          sceneId: task.sceneId,
+          title: task.title,
+          snapshotUrl,
+          visualDescription: '',
+          score: null,
+          passed: false,
+          summary: '缺少「畫面對應」描述，無法進行快照比對。',
+          mismatches: ['畫面對應欄位為空。'],
+        });
+        continue;
+      }
+
+      const verdict = await options.evaluateSnapshot(task, imagePath);
+      results.push({
+        sceneIndex: task.sceneIndex,
+        sceneId: task.sceneId,
+        title: task.title,
+        snapshotUrl,
+        visualDescription: task.visualDescription,
+        model: verdict.model,
+        score: verdict.score,
+        passed: verdict.passed,
+        summary: verdict.summary,
+        mismatches: verdict.mismatches,
+      });
+    } catch (error) {
+      results.push({
+        sceneIndex: task.sceneIndex,
+        sceneId: task.sceneId,
+        title: task.title,
+        snapshotUrl,
+        visualDescription: task.visualDescription,
+        score: null,
+        passed: false,
+        summary: error instanceof Error ? error.message : '場景快照 AI 比對失敗。',
+        mismatches: [],
+      });
+    }
+  }
+
+  const matchedScenes = results.filter((result) => result.passed).length;
+  const passed = results.length > 0 && matchedScenes === results.length;
+  return {
+    passed,
+    checkedScenes: results.length,
+    matchedScenes,
+    summary: passed
+      ? `AI 視覺驗證通過：${matchedScenes}/${results.length} 個場景快照符合畫面對應。`
+      : `AI 視覺驗證未通過：${matchedScenes}/${results.length} 個場景快照符合畫面對應。`,
+    scenes: results,
+  };
+}
+
+export function combineMediaQa(
+  audioQa: MediaQaResult,
+  visualQa: VisualQaResult
+): MediaQaResult {
+  return {
+    ...audioQa,
+    visualQa,
+    passed: audioQa.passed && visualQa.passed,
+    summary: `${audioQa.summary} ${visualQa.summary}`,
+  };
+}
 
 function commandExists(command: string): boolean {
   const result = spawnSync(command, ['-version'], {

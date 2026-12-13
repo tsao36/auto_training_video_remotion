@@ -588,7 +588,20 @@ export interface SceneReviewState {
   voice: ReviewDecision;
 }
 
+export interface TeachingBeat {
+  id: string;
+  kind: 'diagram' | 'photo' | 'footage' | 'question' | 'answer';
+  label: string;
+  cueId?: string;
+  holdSeconds?: number;
+  deviceId?: string;
+  peerId?: string;
+  linkState?: 'idle' | 'advertising' | 'connected';
+  media?: {url: string; credit: string; license?: string; source?: string; evidence?: boolean; inSec?: number; outSec?: number; muted?: boolean; fit?: 'cover' | 'contain'};
+}
+
 export interface SceneSpec {
+  beats?: TeachingBeat[];
   illustratedBoard?: import('../utils/illustratedBoard').IllustratedBoard;
   id: string;
   index: number;

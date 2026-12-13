@@ -1,8 +1,8 @@
+import {sceneTimeline, type TimedScene} from './teachingTimeline';
 import {
   DOMAIN_META,
   RenderedVideoRecord,
   SavedProjectSummary,
-  SceneSpec,
   VIDEO_FPS,
 } from '../types/training';
 
@@ -74,18 +74,18 @@ export function getPrevProjectId(
   return loop ? playlist[playlist.length - 1].id : null;
 }
 
-export function getSceneStartFrames(scenes: Pick<SceneSpec, 'durationSeconds'>[], fps = VIDEO_FPS): number[] {
+export function getSceneStartFrames(scenes: TimedScene[], fps = VIDEO_FPS): number[] {
   const starts: number[] = [];
   let acc = 0;
   for (const s of scenes) {
     starts.push(acc);
-    acc += Math.max(1, Math.round(s.durationSeconds * fps));
+    acc += sceneTimeline(s, fps).frames;
   }
   return starts;
 }
 
 export function getSceneIndexAtFrame(
-  scenes: Pick<SceneSpec, 'durationSeconds'>[],
+  scenes: TimedScene[],
   frame: number,
   fps = VIDEO_FPS
 ): number {
@@ -93,7 +93,7 @@ export function getSceneIndexAtFrame(
   const clampedFrame = Math.max(0, frame);
   let acc = 0;
   for (let i = 0; i < scenes.length; i++) {
-    acc += Math.max(1, Math.round(scenes[i].durationSeconds * fps));
+    acc += sceneTimeline(scenes[i], fps).frames;
     if (clampedFrame < acc) return i;
   }
   return scenes.length - 1;

@@ -7,6 +7,20 @@ export interface SilenceInterval {
   endSec: number;
 }
 
+export function edgeSentenceCaptions(chunks: string[]): Caption[] {
+  const captions:Caption[]=[];
+  try {
+    for(const chunk of chunks)for(const item of JSON.parse(chunk).Metadata??[]){
+      if(item.Type!=='SentenceBoundary')continue;
+      const {Offset,Duration,text}=item.Data;
+      if(!Number.isFinite(Offset)||!(Duration>0)||typeof text?.Text!=='string')continue;
+      const start=Math.round(Offset/10000);
+      for(const cue of generateCaptionsFromScript(text.Text,Duration/1e7))captions.push({...cue,startMs:start+cue.startMs,endMs:start+cue.endMs,timestampMs:start+(cue.timestampMs??cue.startMs)});
+    }
+  } catch {return [];}
+  return captions;
+}
+
 export function parseSilenceIntervals(ffmpegLog: string): SilenceInterval[] {
   const intervals: SilenceInterval[] = [];
   let pending: number | null = null;

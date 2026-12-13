@@ -1,3 +1,4 @@
+import {sceneTimeline} from '../src/utils/teachingTimeline';
 import {illustratedRevision} from '../src/utils/illustratedReview';
 import cors from 'cors';
 import express from 'express';
@@ -28,7 +29,7 @@ import {
 import { generateImage } from './imageGeneration';
 import { loadLocalEnv } from './loadEnv';
 import { combineMediaQa, inspectRenderedMedia, inspectSceneVisuals } from './mediaQa';
-import { generateAlignedCaptions } from './captionAlignment';
+import { edgeSentenceCaptions, generateAlignedCaptions } from './captionAlignment';
 import { parsePptxBuffer } from './pptxParser';
 import { enrichScenesWithOnlineImages } from './onlineImageSearch';
 import { resolveRevealTarget, revealInFileExplorer } from './revealFile';
@@ -289,7 +290,7 @@ function normalizeProjectPresentation(project: TrainingProject): TrainingProject
       const durationSeconds = ttsDuration > 0 ? ttsDuration : configuredDuration;
       let normalizedScene: T = {
         ...scene,
-        captions: durationSeconds > 0
+        captions: !scene.captions?.length && durationSeconds > 0
           ? generateCaptionsFromScript(scene.script, durationSeconds)
           : scene.captions,
         remotionPrimitives: ensurePoppingTechnicalTermsPrimitive(
@@ -794,7 +795,7 @@ app.post('/api/music/upload', upload.single('file'), (req, res) => {
 app.post('/api/llm/illustrated-plan', async (req,res)=>{
   const topic=typeof req.body.topic==='string'?req.body.topic.trim():'';
   const duration=Number(req.body.durationSeconds??300);
-  if(topic.length<2||topic.length>240||![30,60,300].includes(duration)){res.status(400).json({error:'主題需為 2–240 字，時長請選 30、60 或 300 秒。'});return;}
+  if(topic.length<2||topic.length>240||![30,60,300,600].includes(duration)){res.status(400).json({error:'主題需為 2–240 字，時長請選 30、60、300 或 600 秒。'});return;}
   const audience=req.body.audience??'';
   if(typeof audience!=='string'||audience.length>120){res.status(400).json({error:'目標觀眾限 120 字。'});return;}
   const models=req.body.stageModels??{};
@@ -930,6 +931,16 @@ app.post('/api/images/enrich-scenes', async (req, res) => {
 });
 
 // Manual upload of a reference diagram image for a specific scene
+app.post('/api/teaching-media', upload.single('media'), (req,res)=>{
+  const bytes=req.file?.buffer;
+  const format=!bytes ? null : bytes.toString('hex',0,8)==='89504e470d0a1a0a'?'png':bytes.toString('hex',0,3)==='ffd8ff'?'jpg':bytes.toString('ascii',0,4)==='RIFF'&&bytes.toString('ascii',8,12)==='WEBP'?'webp':bytes.toString('ascii',4,8)==='ftyp'?'mp4':null;
+  if(!bytes||!format){res.status(400).json({error:'請上傳 PNG、JPEG、WebP 或 MP4。'});return;}
+  const filename=`teaching-${crypto.createHash('sha256').update(bytes).digest('hex')}.${format}`;
+  fs.mkdirSync(REFERENCE_IMAGES_DIR,{recursive:true});
+  fs.writeFileSync(path.join(REFERENCE_IMAGES_DIR,filename),bytes);
+  res.json({url:`/reference-images/${filename}`,kind:format==='mp4'?'footage':'photo'});
+});
+
 app.post('/api/images/upload-reference', upload.single('image'), (req, res) => {
   try {
     if (!req.file) {
@@ -1539,7 +1550,7 @@ app.post('/api/tts/synthesize', async (req, res) => {
         note: '使用快取語音音軌',
         audioUrl: `/audio/${cachedMp3}`,
         durationSec: measuredDuration,
-        captions: generateAlignedCaptions(text, measuredDuration, cachedMp3Path),
+        captions: fs.existsSync(`${cachedMp3Path}.cues.json`) ? JSON.parse(fs.readFileSync(`${cachedMp3Path}.cues.json`,'utf8')) : generateAlignedCaptions(text, measuredDuration, cachedMp3Path),
       });
       return;
     }
@@ -1730,14 +1741,17 @@ app.post('/api/tts/synthesize', async (req, res) => {
           );
           const edgeVoice = getContentLanguage(ttsLanguage).edgeVoice;
           const tts = new MsEdgeTTS();
-          await tts.setMetadata(edgeVoice, OUTPUT_FORMAT.AUDIO_24KHZ_48KBITRATE_MONO_MP3);
+          await tts.setMetadata(edgeVoice, OUTPUT_FORMAT.AUDIO_24KHZ_48KBITRATE_MONO_MP3,{sentenceBoundaryEnabled:true});
           const ratePct = Math.round((speed - 1) * 100);
           const rateStr = ratePct >= 0 ? `+${ratePct}%` : `${ratePct}%`;
           const sanitizedText = (text || '')
             .replace(/</g, ' ')
             .replace(/>/g, ' ')
             .trim() || '請輸入旁白內容';
-          const { audioStream } = tts.toStream(sanitizedText, { rate: rateStr });
+          const { audioStream,metadataStream } = tts.toStream(sanitizedText, { rate: rateStr });
+          const metadata:string[]=[];
+          metadataStream?.on('data',chunk=>metadata.push(chunk.toString()));
+          metadataStream?.on('error',()=>{metadata.length=0;});
           const chunks: Buffer[] = [];
           for await (const chunk of audioStream) {
             chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
@@ -1745,6 +1759,8 @@ app.post('/api/tts/synthesize', async (req, res) => {
           const audioBuf = Buffer.concat(chunks);
           if (audioBuf.length > 0) {
             fs.writeFileSync(mp3FilePath, audioBuf);
+            const cues=edgeSentenceCaptions(metadata);
+            if(cues.length)fs.writeFileSync(`${mp3FilePath}.cues.json`,JSON.stringify(cues));
             finalFileName = mp3FileName;
             mode = 'neural-fallback';
             if (referenceAudio) note += ' (備援語音無法複製自訂聲線)';
@@ -1780,7 +1796,7 @@ app.post('/api/tts/synthesize', async (req, res) => {
         note,
         audioUrl: `/audio/${finalFileName}`,
         durationSec: measuredDuration,
-        captions: generateAlignedCaptions(text, measuredDuration, finalFilePath),
+        captions: fs.existsSync(`${finalFilePath}.cues.json`) ? JSON.parse(fs.readFileSync(`${finalFilePath}.cues.json`,'utf8')) : generateAlignedCaptions(text, measuredDuration, finalFilePath),
       };
     })();
 
@@ -1896,7 +1912,7 @@ app.post('/api/preview-stills', async (req, res) => {
 
         for (let i = 0; i < scenes.length; i++) {
           const scene = scenes[i];
-          const frames = Math.max(30, Math.round((Number(scene.durationSeconds) || 5) * VIDEO_FPS));
+          const frames = sceneTimeline(scene, VIDEO_FPS).frames;
           const midpointFrame = cursor + Math.floor(frames / 2);
           cursor += frames;
 

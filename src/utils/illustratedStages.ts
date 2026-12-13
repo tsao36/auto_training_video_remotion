@@ -2,7 +2,7 @@ import type {SceneSpec} from '../types/training';
 import type {IllustratedBoard} from './illustratedBoard';
 
 export type StageModels = Partial<Record<'script'|'boards',string>>;
-type ScriptScene = {title:string;script:string;visualIntent?:string};
+type ScriptScene = {title:string;script:string;visualIntent?:string; beats?:SceneSpec['beats']};
 export type ScriptPreview = {title:string;audience:string;scenes:ScriptScene[]};
 export type SceneCheckpoint = {script:ScriptPreview;boards:Record<number,IllustratedBoard>};
 export type StageEvent = {stage:'script'|'boards';detail:string;model?:string;scriptPreview?:ScriptPreview;sceneNumbers?:number[];state?:'drawing'|'retrying'|'passed'|'error';board?:IllustratedBoard;sample?:string;rawBoard?:unknown;field?:string;rejectedValue?:unknown;fixPlan?:string[]};
