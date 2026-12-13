@@ -888,6 +888,8 @@ export const AiPipelineReviewModal: React.FC<AiPipelineReviewModalProps> = ({
                             >
                               <option value="openformosa">OpenFormosa / BlueMagpie</option>
                               <option value="ming-3.0">Ming-3.0-TTS</option>
+                              <option value="omnivoice">OmniVoice</option>
+                              <option value="moss-tts">MOSS-TTS</option>
                               <option value="browser-fallback">瀏覽器快速語音</option>
                             </select>
                             <input

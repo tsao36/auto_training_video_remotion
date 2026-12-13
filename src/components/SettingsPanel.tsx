@@ -118,6 +118,7 @@ export const SettingsPanel: React.FC = () => {
           openformosa: settings.openformosa,
           mingTts: settings.mingTts,
           omniVoice: settings.omniVoice,
+          mossTts: settings.mossTts,
           referenceText: opts?.referenceText,
           language: scriptLanguage,
         });
@@ -147,6 +148,7 @@ export const SettingsPanel: React.FC = () => {
         provider,
         openformosa: settings.openformosa,
         omniVoice: settings.omniVoice,
+        mossTts: settings.mossTts,
         mingTts: settings.mingTts,
         referenceText: profile.referenceText,
         language: scriptLanguage,
@@ -178,6 +180,7 @@ export const SettingsPanel: React.FC = () => {
         language: scriptLanguage,
         openformosa: settings.openformosa,
         omniVoice: settings.omniVoice,
+        mossTts: settings.mossTts,
         mingTts: settings.mingTts,
       });
       setPreviews((prev) => ({ ...prev, [profile.id]: result }));
@@ -250,6 +253,7 @@ export const SettingsPanel: React.FC = () => {
               <option value="openformosa">OpenFormosa (BlueMagpie-TTS)</option>
               <option value="ming-3.0">Ming-3.0-TTS</option>
               <option value="omnivoice">OmniVoice (600+ 語言開源)</option>
+              <option value="moss-tts">MOSS-TTS (零樣本聲音複製)</option>
             </select>
           </div>
 
@@ -376,6 +380,61 @@ export const SettingsPanel: React.FC = () => {
             </div>
           </div>
 
+          <div className="p-3.5 rounded-xl bg-slate-900/80 border border-slate-800 space-y-2.5">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2 text-xs font-bold text-amber-300">
+                <Sparkles className="w-4 h-4" /> MOSS-TTS v1.5
+              </div>
+              <span className="text-[10px] text-slate-400">OpenAI 相容端點</span>
+            </div>
+            <div>
+              <label htmlFor="set-moss-url" className={labelCls}>`/v1/audio/speech` URL</label>
+              <input
+                id="set-moss-url"
+                type="text"
+                value={settings.mossTts.baseUrl}
+                onChange={(e) => updateSettings({ mossTts: { ...settings.mossTts, baseUrl: e.target.value } })}
+                className={inputCls}
+              />
+            </div>
+            <div>
+              <label htmlFor="set-moss-key" className={labelCls}>API Key（選填，本機儲存）</label>
+              <input
+                id="set-moss-key"
+                type="password"
+                autoComplete="off"
+                value={settings.mossTts.apiKey}
+                onChange={(e) => updateSettings({ mossTts: { ...settings.mossTts, apiKey: e.target.value } })}
+                className={inputCls}
+              />
+            </div>
+            <div className="grid grid-cols-2 gap-2">
+              <div>
+                <label htmlFor="set-moss-model" className={labelCls}>Model</label>
+                <input
+                  id="set-moss-model"
+                  type="text"
+                  value={settings.mossTts.model}
+                  onChange={(e) => updateSettings({ mossTts: { ...settings.mossTts, model: e.target.value } })}
+                  className={inputCls}
+                />
+              </div>
+              <div>
+                <label htmlFor="set-moss-voice" className={labelCls}>預設 Voice</label>
+                <input
+                  id="set-moss-voice"
+                  type="text"
+                  value={settings.mossTts.voice}
+                  onChange={(e) => updateSettings({ mossTts: { ...settings.mossTts, voice: e.target.value } })}
+                  className={inputCls}
+                />
+              </div>
+            </div>
+            <p className="text-[10px] text-slate-400">
+              支援 SGLang-Omni / vLLM-Omni MOSS-TTS 伺服器；自訂聲線會以參考音檔零樣本複製。
+            </p>
+          </div>
+
           <div className="p-3.5 rounded-xl bg-slate-900/80 border border-slate-800 space-y-2.5 md:col-span-2">
             <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-2 text-xs font-bold text-emerald-300">
@@ -483,6 +542,7 @@ export const SettingsPanel: React.FC = () => {
               <option value="openformosa">OpenFormosa</option>
               <option value="ming-3.0">Ming-3.0-TTS</option>
               <option value="omnivoice">OmniVoice</option>
+              <option value="moss-tts">MOSS-TTS（上傳後直接克隆）</option>
             </select>
           </div>
           <button
@@ -618,7 +678,7 @@ export const SettingsPanel: React.FC = () => {
                             <span className="text-sm font-semibold text-slate-100 truncate" title={p.name}>{p.name}</span>
                             {p.provider && (
                               <span className="px-1.5 py-0.5 rounded text-[10px] font-semibold bg-indigo-500/20 text-indigo-200 shrink-0">
-                                {p.provider === 'ming-3.0' ? 'Ming-3.0-TTS' : p.provider === 'omnivoice' ? 'OmniVoice' : 'OpenFormosa'}
+                                {p.provider === 'ming-3.0' ? 'Ming-3.0-TTS' : p.provider === 'omnivoice' ? 'OmniVoice' : p.provider === 'moss-tts' ? 'MOSS-TTS' : 'OpenFormosa'}
                               </span>
                             )}
                             {p.trainingStatus === 'trained' && (
@@ -659,7 +719,7 @@ export const SettingsPanel: React.FC = () => {
                           type="button"
                           disabled={isPreviewing || trainingId === p.id}
                           onClick={() => void handlePreviewVoice(p)}
-                          title={`使用 ${previewProvider === 'ming-3.0' ? 'Ming-3.0-TTS' : previewProvider === 'omnivoice' ? 'OmniVoice' : 'OpenFormosa (BlueMagpie-TTS)'} 以目前測試句合成試聽`}
+                          title={`使用 ${previewProvider === 'ming-3.0' ? 'Ming-3.0-TTS' : previewProvider === 'omnivoice' ? 'OmniVoice' : previewProvider === 'moss-tts' ? 'MOSS-TTS' : 'OpenFormosa (BlueMagpie-TTS)'} 以目前測試句合成試聽`}
                           className="px-2 py-1.5 rounded-md text-[11px] font-semibold flex items-center gap-1 border bg-emerald-500/15 border-emerald-500/40 text-emerald-200 hover:bg-emerald-500/25 transition disabled:opacity-50"
                         >
                           {isPreviewing ? (
@@ -673,7 +733,7 @@ export const SettingsPanel: React.FC = () => {
                           type="button"
                           disabled={trainingId === p.id || isPreviewing}
                           onClick={() => void handleTrainExisting(p, trainProvider)}
-                          title={`使用 ${trainProvider === 'ming-3.0' ? 'Ming-3.0-TTS' : trainProvider === 'omnivoice' ? 'OmniVoice' : 'OpenFormosa'} 訓練此聲線`}
+                          title={`使用 ${trainProvider === 'ming-3.0' ? 'Ming-3.0-TTS' : trainProvider === 'omnivoice' ? 'OmniVoice' : trainProvider === 'moss-tts' ? 'MOSS-TTS 零樣本參考' : 'OpenFormosa'} 準備此聲線`}
                           className="px-2 py-1.5 rounded-md text-[11px] font-semibold flex items-center gap-1 border bg-indigo-500/15 border-indigo-500/40 text-indigo-200 hover:bg-indigo-500/25 transition disabled:opacity-50"
                         >
                           {trainingId === p.id ? (
@@ -738,6 +798,8 @@ export const SettingsPanel: React.FC = () => {
                             ? 'Ming-3.0-TTS 合成結果'
                             : preview.mode === 'omnivoice'
                             ? 'OmniVoice 合成結果'
+                            : preview.mode === 'moss-tts'
+                            ? 'MOSS-TTS 自訂聲線合成結果'
                             : '備援語音（非自訂聲線）'}
                           {preview.durationSec ? ` · ${preview.durationSec.toFixed(1)}s` : ''}
                         </span>

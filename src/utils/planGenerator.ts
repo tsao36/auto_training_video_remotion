@@ -257,7 +257,7 @@ export function buildPlanFromSource(params: {
   const voiceId =
     params.defaultTtsProvider === 'ming-3.0'
       ? 'ming-tech-zh-en'
-      : params.defaultTtsProvider === 'omnivoice'
+      : params.defaultTtsProvider === 'omnivoice' || params.defaultTtsProvider === 'moss-tts'
       ? 'default'
       : 'formosa-pro-tw';
 
@@ -374,6 +374,18 @@ export function buildPlanFromSource(params: {
         model: 'inclusionAI/Ming-3.0-tts',
         speaker: 'ming-tech-zh-en',
         style: 'professional-training',
+      },
+      omniVoice: {
+        baseUrl: 'http://127.0.0.1:8002/v1/tts',
+        apiKey: '',
+        model: 'k2-fsa/OmniVoice',
+        voice: 'default',
+      },
+      mossTts: {
+        baseUrl: 'http://127.0.0.1:8003/v1/audio/speech',
+        apiKey: '',
+        model: 'OpenMOSS-Team/MOSS-TTS-v1.5',
+        voice: 'default',
       },
     },
     scenes: balanced,
@@ -820,6 +832,18 @@ export function createEmptyProject(domain: TechDomain): TrainingProject {
         model: 'inclusionAI/Ming-3.0-tts',
         speaker: 'ming-tech-zh-en',
         style: 'professional-training',
+      },
+      omniVoice: {
+        baseUrl: 'http://127.0.0.1:8002/v1/tts',
+        apiKey: '',
+        model: 'k2-fsa/OmniVoice',
+        voice: 'default',
+      },
+      mossTts: {
+        baseUrl: 'http://127.0.0.1:8003/v1/audio/speech',
+        apiKey: '',
+        model: 'OpenMOSS-Team/MOSS-TTS-v1.5',
+        voice: 'default',
       },
     },
     scenes: [],

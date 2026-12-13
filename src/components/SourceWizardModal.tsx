@@ -601,6 +601,7 @@ export const SourceWizardModal: React.FC<SourceWizardModalProps> = ({
         }
       : llmConfig;
     const selectedCustomVoice = selectedVoiceProfile ? toCustomVoice(selectedVoiceProfile) : undefined;
+    const savedTtsSettings = loadTtsSettings();
     const meta = DOMAIN_META[finalPlan.domain];
     const domainNote = finalPlan.domainReason
       ? `視覺風格：${meta.shortLabel}（${finalPlan.domainSource === 'manual' ? '手動指定' : 'AI 判斷'}）`
@@ -642,26 +643,13 @@ export const SourceWizardModal: React.FC<SourceWizardModalProps> = ({
             ? 'ming-3.0'
             : ttsProvider === 'omnivoice'
             ? 'omnivoice'
+            : ttsProvider === 'moss-tts'
+            ? 'moss-tts'
             : 'openformosa',
-        openformosa: {
-          baseUrl: 'http://127.0.0.1:8001/v1/tts',
-          apiKey: '',
-          model: 'OpenFormosa/BlueMagpie-TTS',
-          voice: 'hung_yi_lee',
-        },
-        mingTts: {
-          baseUrl: 'http://localhost:8000/v1/tts',
-          apiKey: '',
-          model: 'inclusionAI/Ming-3.0-tts',
-          speaker: 'ming-tech-zh-en',
-          style: 'professional-training',
-        },
-        omniVoice: {
-          baseUrl: 'http://127.0.0.1:8002/v1/tts',
-          apiKey: '',
-          model: 'k2-fsa/OmniVoice',
-          voice: 'default',
-        },
+        openformosa: { ...savedTtsSettings.openformosa },
+        mingTts: { ...savedTtsSettings.mingTts },
+        omniVoice: { ...savedTtsSettings.omniVoice },
+        mossTts: { ...savedTtsSettings.mossTts },
         customVoice: selectedCustomVoice,
       },
       ttsDeferred: !createTtsOnFirstRun,
@@ -1545,7 +1533,7 @@ export const SourceWizardModal: React.FC<SourceWizardModalProps> = ({
             <label className="block text-xs font-semibold uppercase tracking-wider text-slate-400">
               5. 預設 TTS 語音合成引擎與聲線
             </label>
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
               <button
                 type="button"
                 onClick={() => setTtsProvider('openformosa')}
@@ -1588,6 +1576,20 @@ export const SourceWizardModal: React.FC<SourceWizardModalProps> = ({
                   k2-fsa/OmniVoice • 支援 600+ 語言與零樣本聲音複製
                 </div>
               </button>
+              <button
+                type="button"
+                onClick={() => setTtsProvider('moss-tts')}
+                className={`p-3 rounded-xl border text-left transition ${
+                  ttsProvider === 'moss-tts'
+                    ? 'border-amber-400 bg-amber-500/10'
+                    : 'border-slate-800 bg-slate-900/60 hover:border-slate-700'
+                }`}
+              >
+                <div className="text-sm font-bold text-white">MOSS-TTS v1.5</div>
+                <div className="text-xs text-slate-400 mt-0.5">
+                  OpenMOSS-Team/MOSS-TTS-v1.5 • 上傳人聲後即時零樣本克隆
+                </div>
+              </button>
             </div>
 
             <div className="rounded-xl border border-slate-800 bg-slate-900/50 p-3">
@@ -1617,7 +1619,7 @@ export const SourceWizardModal: React.FC<SourceWizardModalProps> = ({
                 </option>
                 {voiceProfiles.map((p) => {
                   const tag = p.provider
-                    ? ` (${p.provider === 'ming-3.0' ? 'Ming-3.0' : p.provider === 'omnivoice' ? 'OmniVoice' : 'OpenFormosa'}${p.trainingStatus === 'trained' ? ' · 已訓練' : ''})`
+                    ? ` (${p.provider === 'ming-3.0' ? 'Ming-3.0' : p.provider === 'omnivoice' ? 'OmniVoice' : p.provider === 'moss-tts' ? 'MOSS-TTS' : 'OpenFormosa'}${p.trainingStatus === 'trained' ? ' · 已訓練' : ''})`
                     : '';
                   return (
                     <option key={p.id} value={p.fileName}>

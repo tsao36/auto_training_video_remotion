@@ -7,6 +7,7 @@ import fs from 'node:fs';
 import http from 'node:http';
 import https from 'node:https';
 import path from 'node:path';
+import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { MsEdgeTTS, OUTPUT_FORMAT } from 'msedge-tts';
 import multer from 'multer';
@@ -1154,7 +1155,7 @@ type ActiveTtsStage =
 
 interface ActiveTtsJob {
   sceneId: string;
-  provider: 'openformosa' | 'ming-3.0' | 'omnivoice' | 'browser-fallback';
+  provider: VoiceProfileProvider | 'browser-fallback';
   voice: string;
   textChars: number;
   stage: ActiveTtsStage;
@@ -1237,18 +1238,45 @@ app.post('/api/voice-profiles', upload.single('file'), (req, res) => {
       res.status(400).json({ error: '音檔不可超過 10 MB' });
       return;
     }
-    // Duration can only be parsed reliably for WAV/MP3; other containers would be misread.
-    const durationSec = ext === 'wav' || ext === 'mp3' ? getAudioDurationSec(file.buffer, ext) : null;
+    const id = crypto.randomBytes(8).toString('hex');
+    let storedExt = ext;
+    let storedBuffer = file.buffer;
+    if (ext !== 'wav') {
+      const tempInput = path.join(VOICE_SAMPLES_DIR, `${id}-input.${ext}`);
+      const tempWav = path.join(VOICE_SAMPLES_DIR, `${id}-normalized.wav`);
+      try {
+        fs.writeFileSync(tempInput, file.buffer);
+        const converted = spawnSync(
+          'ffmpeg',
+          ['-y', '-i', tempInput, '-ac', '1', '-ar', '24000', '-sample_fmt', 's16', tempWav],
+          { windowsHide: true }
+        );
+        if (converted.status === 0 && fs.existsSync(tempWav) && fs.statSync(tempWav).size > 44) {
+          storedExt = 'wav';
+          storedBuffer = fs.readFileSync(tempWav);
+        }
+      } catch {
+        // Preserve the original upload when FFmpeg is unavailable.
+      } finally {
+        fs.rmSync(tempInput, { force: true });
+        fs.rmSync(tempWav, { force: true });
+      }
+    }
+    const durationSec = storedExt === 'wav' || storedExt === 'mp3'
+      ? getAudioDurationSec(storedBuffer, storedExt)
+      : null;
     if (durationSec !== null && (durationSec < 3 || durationSec > 30)) {
       res.status(400).json({ error: `音檔長度需介於 3–30 秒（建議約 10 秒），目前為 ${durationSec.toFixed(1)} 秒` });
       return;
     }
-    const id = crypto.randomBytes(8).toString('hex');
-    const fileName = `${id}.${ext}`;
-    fs.writeFileSync(path.join(VOICE_SAMPLES_DIR, fileName), file.buffer);
+    const fileName = `${id}.${storedExt}`;
+    fs.writeFileSync(path.join(VOICE_SAMPLES_DIR, fileName), storedBuffer);
     const rawProvider = req.body?.provider;
     const provider: VoiceProfileProvider | undefined =
-      rawProvider === 'openformosa' || rawProvider === 'ming-3.0' || rawProvider === 'omnivoice'
+      rawProvider === 'openformosa' ||
+      rawProvider === 'ming-3.0' ||
+      rawProvider === 'omnivoice' ||
+      rawProvider === 'moss-tts'
         ? rawProvider
         : undefined;
     const referenceText =
@@ -1292,6 +1320,7 @@ app.post('/api/voice-profiles/:id/train', async (req, res) => {
       openformosa,
       mingTts,
       omniVoice,
+      mossTts,
       referenceText,
       language = DEFAULT_CONTENT_LANGUAGE,
     } = req.body as {
@@ -1299,12 +1328,19 @@ app.post('/api/voice-profiles/:id/train', async (req, res) => {
       openformosa?: { baseUrl?: string; apiKey?: string; model?: string; voice?: string };
       mingTts?: { baseUrl?: string; apiKey?: string; model?: string; speaker?: string; style?: string };
       omniVoice?: { baseUrl?: string; apiKey?: string; model?: string; voice?: string };
+      mossTts?: { baseUrl?: string; apiKey?: string; model?: string; voice?: string };
       referenceText?: string;
       language?: string;
     };
 
     const chosenProvider: VoiceProfileProvider =
-      provider === 'ming-3.0' ? 'ming-3.0' : provider === 'omnivoice' ? 'omnivoice' : 'openformosa';
+      provider === 'ming-3.0'
+        ? 'ming-3.0'
+        : provider === 'omnivoice'
+        ? 'omnivoice'
+        : provider === 'moss-tts'
+        ? 'moss-tts'
+        : 'openformosa';
     const audioBase64 = fs.readFileSync(samplePath).toString('base64');
     const audioFormat = path.extname(samplePath).slice(1);
     const refText = (typeof referenceText === 'string' && referenceText.trim()) || profile.referenceText || undefined;
@@ -1315,6 +1351,8 @@ app.post('/api/voice-profiles/:id/train', async (req, res) => {
         ? mingTts?.model || 'inclusionAI/Ming-3.0-tts'
         : chosenProvider === 'omnivoice'
         ? omniVoice?.model || 'k2-fsa/OmniVoice'
+        : chosenProvider === 'moss-tts'
+        ? mossTts?.model || 'OpenMOSS-Team/MOSS-TTS-v1.5'
         : openformosa?.model || 'OpenFormosa/BlueMagpie-TTS';
 
     let remoteVoiceId: string | undefined;
@@ -1326,6 +1364,8 @@ app.post('/api/voice-profiles/:id/train', async (req, res) => {
         ? mingTts?.baseUrl?.trim()
         : chosenProvider === 'omnivoice'
         ? omniVoice?.baseUrl?.trim()
+        : chosenProvider === 'moss-tts'
+        ? mossTts?.baseUrl?.trim()
         : resolveOpenFormosaUrl(openformosa?.baseUrl);
     const apiKey =
       chosenProvider === 'ming-3.0'
@@ -1338,9 +1378,13 @@ app.post('/api/voice-profiles/:id/train', async (req, res) => {
         ? 'Ming-3.0-TTS'
         : chosenProvider === 'omnivoice'
         ? 'OmniVoice'
+        : chosenProvider === 'moss-tts'
+        ? 'MOSS-TTS'
         : 'OpenFormosa (BlueMagpie-TTS)';
 
-    if (baseUrl) {
+    if (chosenProvider === 'moss-tts') {
+      trainingNote = 'MOSS-TTS 使用零樣本聲音複製，合成時會直接附帶此參考音檔；不需要遠端訓練。';
+    } else if (baseUrl) {
       const cloneUrl = `${baseUrl.replace(/\/+$/, '')}/voices/clone`;
       try {
         const headers: Record<string, string> = { 'Content-Type': 'application/json' };
@@ -1450,7 +1494,7 @@ app.get('/api/voice-profiles/:id/audio', (req, res) => {
 
 interface TtsSynthesizeResult {
   ok: true;
-  mode: 'cached' | 'openformosa' | 'ming-3.0' | 'omnivoice' | 'neural-fallback' | 'local-fallback';
+  mode: 'cached' | 'openformosa' | 'ming-3.0' | 'omnivoice' | 'moss-tts' | 'neural-fallback' | 'local-fallback';
   note: string;
   audioUrl: string;
   durationSec: number;
@@ -1459,7 +1503,14 @@ interface TtsSynthesizeResult {
 
 const inFlightTtsRequests = new Map<string, Promise<TtsSynthesizeResult>>();
 
-// Synthesize TTS using OpenFormosa, Ming-3.0-TTS, or OmniVoice (with local WAV fallback for offline preview)
+function resolveMossTtsUrl(raw?: string): string {
+  const base = (raw || 'http://127.0.0.1:8003/v1/audio/speech').trim().replace(/\/+$/, '');
+  if (/\/v1\/audio\/speech$/i.test(base)) return base;
+  if (/\/v1$/i.test(base)) return `${base}/audio/speech`;
+  return `${base}/v1/audio/speech`;
+}
+
+// Synthesize TTS using a configured engine (with a local fallback for offline preview).
 app.post('/api/tts/synthesize', async (req, res) => {
   try {
     const {
@@ -1473,12 +1524,13 @@ app.post('/api/tts/synthesize', async (req, res) => {
       openformosa,
       mingTts,
       omniVoice,
+      mossTts,
       customVoice,
       skipCache = false,
     } = req.body as {
       sceneId: string;
       text: string;
-      provider: 'openformosa' | 'ming-3.0' | 'omnivoice' | 'browser-fallback';
+      provider: VoiceProfileProvider | 'browser-fallback';
       voiceId?: string;
       language?: string;
       speed?: number;
@@ -1486,6 +1538,7 @@ app.post('/api/tts/synthesize', async (req, res) => {
       openformosa?: { baseUrl?: string; apiKey?: string; model?: string; voice?: string };
       mingTts?: { baseUrl?: string; apiKey?: string; model?: string; speaker?: string; style?: string };
       omniVoice?: { baseUrl?: string; apiKey?: string; model?: string; voice?: string };
+      mossTts?: { baseUrl?: string; apiKey?: string; model?: string; voice?: string };
       customVoice?: {
         profileId?: string;
         fileName?: string;
@@ -1518,6 +1571,9 @@ app.post('/api/tts/synthesize', async (req, res) => {
           }
         : null;
 
+    const mossReferenceAudio = referenceAudio
+      ? `data:audio/${referenceAudio.reference_audio_format === 'm4a' ? 'mp4' : referenceAudio.reference_audio_format};base64,${referenceAudio.reference_audio}`
+      : undefined;
     const ttsLanguage = getContentLanguage(language).value;
     const safeId = (sceneId || `scene-${Date.now()}`).replace(/[^a-zA-Z0-9_-]/g, '');
     const isVoicePreview = safeId.startsWith('voice-preview-');
@@ -1564,7 +1620,7 @@ app.post('/api/tts/synthesize', async (req, res) => {
     if (
       !skipCache &&
       !isVoicePreview &&
-      (provider === 'openformosa' || provider === 'ming-3.0' || provider === 'omnivoice') &&
+      (provider === 'openformosa' || provider === 'ming-3.0' || provider === 'omnivoice' || provider === 'moss-tts') &&
       fs.existsSync(wavFilePath) &&
       fs.statSync(wavFilePath).size > 512
     ) {
@@ -1592,6 +1648,7 @@ app.post('/api/tts/synthesize', async (req, res) => {
     const jobTrackingKey = `${dedupeKey}|${Date.now()}`;
     const openformosaUrl = resolveOpenFormosaUrl(openformosa?.baseUrl);
     const omniVoiceUrl = omniVoice?.baseUrl?.trim() || 'http://127.0.0.1:8002/v1/tts';
+    const mossTtsUrl = resolveMossTtsUrl(mossTts?.baseUrl);
     const now = Date.now();
     activeTtsJobs.set(jobTrackingKey, {
       sceneId: sceneId || safeId,
@@ -1601,6 +1658,8 @@ app.post('/api/tts/synthesize', async (req, res) => {
         voiceId ||
         (provider === 'omnivoice'
           ? omniVoice?.voice
+          : provider === 'moss-tts'
+          ? mossTts?.voice
           : provider === 'ming-3.0'
           ? mingTts?.speaker
           : openformosa?.voice) ||
@@ -1616,12 +1675,14 @@ app.post('/api/tts/synthesize', async (req, res) => {
           ? openformosaUrl
           : provider === 'omnivoice'
           ? omniVoiceUrl
+          : provider === 'moss-tts'
+          ? mossTtsUrl
           : mingTts?.baseUrl,
     });
 
     const synthesizeTask = (async (): Promise<TtsSynthesizeResult> => {
       let finalFileName = wavFileName;
-      let mode: 'openformosa' | 'ming-3.0' | 'omnivoice' | 'neural-fallback' | 'local-fallback' = 'local-fallback';
+      let mode: 'openformosa' | 'ming-3.0' | 'omnivoice' | 'moss-tts' | 'neural-fallback' | 'local-fallback' = 'local-fallback';
       let note = '';
 
       if (
@@ -1689,6 +1750,42 @@ app.post('/api/tts/synthesize', async (req, res) => {
               ? `Ming-3.0-TTS 推論逾時 — 已使用神經網路語音合成`
               : `Ming-3.0-TTS 本地端點未啟動 — 已使用神經網路語音合成`;
         }
+      } else if (provider === 'moss-tts' && mossTtsUrl) {
+        try {
+          updateActiveTtsJob(
+            jobTrackingKey,
+            'synthesizing',
+            `正在透過 MOSS-TTS 合成語音${referenceAudio ? '（自訂聲線）' : ''} (${(text || '').length} 字)...`
+          );
+          const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+          if (mossTts?.apiKey) headers.Authorization = `Bearer ${mossTts.apiKey}`;
+          const mossLanguage = getContentLanguage(ttsLanguage).promptName;
+          const resp = await postJsonForBuffer(mossTtsUrl, headers, {
+            model: mossTts?.model || 'OpenMOSS-Team/MOSS-TTS-v1.5',
+            voice: resolvedRemoteVoiceId || voiceId || mossTts?.voice || 'default',
+            input: text,
+            language: mossLanguage,
+            response_format: 'wav',
+            ...(mossReferenceAudio
+              ? {
+                  ref_audio: mossReferenceAudio,
+                  ...(referenceAudio?.reference_text ? { ref_text: referenceAudio.reference_text } : {}),
+                }
+              : {}),
+          });
+          if (resp.status >= 200 && resp.status < 300) {
+            fs.writeFileSync(wavFilePath, resp.buffer);
+            mode = 'moss-tts';
+          } else {
+            note = `MOSS-TTS HTTP ${resp.status} — 已使用神經網路語音合成`;
+          }
+        } catch (e) {
+          const errCode = (e as NodeJS.ErrnoException | undefined)?.code;
+          note =
+            errCode === 'ETIMEDOUT'
+              ? `MOSS-TTS 推論逾時 (${mossTtsUrl}) — 已使用神經網路語音合成`
+              : `MOSS-TTS 端點未啟動 (${mossTtsUrl}) — 已使用神經網路語音合成`;
+        }
       } else if (provider === 'omnivoice' && omniVoiceUrl) {
         try {
           updateActiveTtsJob(
@@ -1729,6 +1826,8 @@ app.post('/api/tts/synthesize', async (req, res) => {
               : 'OpenFormosa 不支援此語言，已切換至對應的神經網路語音'
             : provider === 'omnivoice'
             ? 'OmniVoice 本地端點未設定或無法連線，已切換至所選語言的神經網路語音'
+            : provider === 'moss-tts'
+            ? 'MOSS-TTS 端點未設定或無法連線，已切換至所選語言的神經網路語音'
             : 'Ming-3.0-TTS 本地端點未連線，已切換至所選語言的神經網路語音';
       }
 

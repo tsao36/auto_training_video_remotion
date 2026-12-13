@@ -219,6 +219,7 @@ export const VoiceRecorderModal: React.FC<VoiceRecorderModalProps> = ({
                     <option value="openformosa">OpenFormosa</option>
                     <option value="ming-3.0">Ming-3.0-TTS</option>
                     <option value="omnivoice">OmniVoice</option>
+                    <option value="moss-tts">MOSS-TTS（零樣本聲音複製）</option>
                   </select>
                 </div>
               </div>

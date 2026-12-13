@@ -7,6 +7,7 @@ export interface TtsSettings {
   openformosa: TtsEngineConfig['openformosa'];
   mingTts: TtsEngineConfig['mingTts'];
   omniVoice: NonNullable<TtsEngineConfig['omniVoice']>;
+  mossTts: NonNullable<TtsEngineConfig['mossTts']>;
   defaultVoice?: TtsEngineConfig['customVoice'];
 }
 
@@ -31,6 +32,12 @@ export const DEFAULT_TTS_SETTINGS: TtsSettings = {
     model: 'k2-fsa/OmniVoice',
     voice: 'default',
   },
+  mossTts: {
+    baseUrl: 'http://127.0.0.1:8003/v1/audio/speech',
+    apiKey: '',
+    model: 'OpenMOSS-Team/MOSS-TTS-v1.5',
+    voice: 'default',
+  },
 };
 
 export function loadTtsSettings(): TtsSettings {
@@ -49,12 +56,15 @@ export function loadTtsSettings(): TtsSettings {
         ? 'ming-3.0'
         : parsed.defaultProvider === 'omnivoice'
         ? 'omnivoice'
+        : parsed.defaultProvider === 'moss-tts'
+        ? 'moss-tts'
         : 'openformosa';
     return {
       defaultProvider,
       openformosa: of,
       mingTts: { ...DEFAULT_TTS_SETTINGS.mingTts, ...parsed.mingTts },
       omniVoice: { ...DEFAULT_TTS_SETTINGS.omniVoice, ...parsed.omniVoice },
+      mossTts: { ...DEFAULT_TTS_SETTINGS.mossTts, ...parsed.mossTts },
       defaultVoice: parsed.defaultVoice?.fileName ? parsed.defaultVoice : undefined,
     };
   } catch {
@@ -90,6 +100,7 @@ export function applyTtsSettings(
       openformosa: { ...settings.openformosa },
       mingTts: { ...settings.mingTts },
       omniVoice: { ...settings.omniVoice },
+      mossTts: { ...settings.mossTts },
       customVoice,
     },
     scenes: project.scenes.map((s) => {
@@ -100,6 +111,8 @@ export function applyTtsSettings(
           ? settings.mingTts.speaker
           : sceneProvider === 'omnivoice'
           ? settings.omniVoice.voice
+          : sceneProvider === 'moss-tts'
+          ? settings.mossTts.voice
           : settings.openformosa.voice;
       return {
         ...s,

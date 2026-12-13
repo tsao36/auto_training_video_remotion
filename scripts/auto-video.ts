@@ -10,9 +10,9 @@ import { bundle } from '@remotion/bundler';
 import { renderMedia, renderStill, selectComposition } from '@remotion/renderer';
 import { getAudioDurationSec } from '../server/audioDuration';
 import { generateAlignedCaptions } from '../server/captionAlignment';
-import { generateVideoPlanWithLlm } from '../server/llmGenerator';
+import { compareSceneSnapshotWithLlm, generateVideoPlanWithLlm } from '../server/llmGenerator';
 import { loadLocalEnv } from '../server/loadEnv';
-import { inspectRenderedMedia } from '../server/mediaQa';
+import { combineMediaQa, inspectRenderedMedia, inspectSceneVisuals } from '../server/mediaQa';
 import { parsePptxBuffer } from '../server/pptxParser';
 import { resolveRemotionBrowserExecutable } from '../server/remotionBrowser';
 import {
@@ -76,7 +76,7 @@ Options:
   --domain <domain>     auto | debug-logic | wifi | bluetooth | rf  (default: auto)
   --duration <sec>      Target duration in seconds           (default: 120)
   --language <lang>     zh-TW | en-US | zh-CN | ja-JP | ko-KR (default: zh-TW)
-  --tts <provider>      openformosa | ming-3.0 | browser-fallback (default: openformosa)
+  --tts <provider>      openformosa | ming-3.0 | omnivoice | moss-tts | browser-fallback (default: openformosa)
   --out <path.mp4>      Output MP4 path                      (default: output/<id>.mp4)
   --skip-tts            Skip TTS synthesis
   --skip-previews       Skip per-scene midpoint PNG preview generation
@@ -124,7 +124,7 @@ function parseArgs(argv: string[]): CliOptions {
       opts.language = getContentLanguage(argv[++i]).value;
     } else if (arg === '--tts' && argv[i + 1]) {
       const p = argv[++i] as TtsProvider;
-      if (['openformosa', 'ming-3.0', 'omnivoice', 'browser-fallback'].includes(p)) opts.tts = p;
+      if (['openformosa', 'ming-3.0', 'omnivoice', 'moss-tts', 'browser-fallback'].includes(p)) opts.tts = p;
     } else if (arg === '--odm-mode') {
       opts.odmMode = true;
     } else if (arg === '--audience' && argv[i + 1]) {
@@ -159,6 +159,36 @@ async function synthesizeSceneAudio(
     .update(`${provider}|${language}|${scene.tts.voiceId}|${scene.tts.speed}|${text}`)
     .digest('hex')
     .slice(0, 14);
+
+  if (provider === 'moss-tts') {
+    const mossUrl = process.env.MOSS_TTS_URL || 'http://127.0.0.1:8003/v1/audio/speech';
+    try {
+      const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+      if (process.env.MOSS_TTS_API_KEY) headers.Authorization = `Bearer ${process.env.MOSS_TTS_API_KEY}`;
+      const resp = await fetch(mossUrl, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({
+          model: process.env.MOSS_TTS_MODEL || 'OpenMOSS-Team/MOSS-TTS-v1.5',
+          voice: scene.tts.voiceId || 'default',
+          input: text,
+          language: getContentLanguage(language).promptName,
+          response_format: 'wav',
+        }),
+        signal: AbortSignal.timeout(300000),
+      });
+      if (resp.ok) {
+        const buf = Buffer.from(await resp.arrayBuffer());
+        const fileName = `${safeId}-${hash}.wav`;
+        const wavPath = path.join(AUDIO_DIR, fileName);
+        fs.writeFileSync(wavPath, buf);
+        const dur = getAudioDurationSec(buf, 'wav') ?? scene.durationSeconds;
+        return { audioUrl: `/audio/${fileName}`, audioPath: wavPath, durationSec: dur, mode: 'moss-tts' };
+      }
+    } catch {
+      // Fallback to Edge neural TTS below
+    }
+  }
 
   if (provider === 'openformosa' && (language === 'zh-TW' || language === 'en-US')) {
     const openformosaUrl = process.env.OPENFORMOSA_URL || 'http://127.0.0.1:8001/v1/tts';
@@ -274,13 +304,18 @@ function planToProject(
       ? {
           audience: opts.audience,
           objective: `針對 ${opts.audience} 設計的 ${Math.round(opts.duration / 60)} 分鐘精實入門樣本課程`,
-          tone: 'calm-instructional',
           sourceUrls: [],
         }
       : undefined,
     ttsConfig: {
       defaultProvider:
-        opts.tts === 'ming-3.0' ? 'ming-3.0' : opts.tts === 'omnivoice' ? 'omnivoice' : 'openformosa',
+        opts.tts === 'ming-3.0'
+          ? 'ming-3.0'
+          : opts.tts === 'omnivoice'
+          ? 'omnivoice'
+          : opts.tts === 'moss-tts'
+          ? 'moss-tts'
+          : 'openformosa',
       openformosa: {
         baseUrl: 'http://127.0.0.1:8001/v1/tts',
         apiKey: '',
@@ -298,6 +333,12 @@ function planToProject(
         baseUrl: 'http://127.0.0.1:8002/v1/tts',
         apiKey: '',
         model: 'k2-fsa/OmniVoice',
+        voice: 'default',
+      },
+      mossTts: {
+        baseUrl: 'http://127.0.0.1:8003/v1/audio/speech',
+        apiKey: '',
+        model: 'OpenMOSS-Team/MOSS-TTS-v1.5',
         voice: 'default',
       },
     },
@@ -359,7 +400,7 @@ async function loadOrBuildProject(opts: CliOptions): Promise<TrainingProject> {
         ? {
             audience: opts.audience,
             objective: `針對 ${opts.audience} 的 ${Math.round(opts.duration / 60)} 分鐘精簡實戰樣本`,
-            tone: 'calm-instructional',
+
             sourceUrls: [],
           }
         : undefined,
@@ -392,7 +433,6 @@ async function loadOrBuildProject(opts: CliOptions): Promise<TrainingProject> {
       ? {
           audience: opts.audience,
           objective: `針對 ${opts.audience} 設計的 ${Math.round(opts.duration / 60)} 分鐘核心入門樣本，聚焦必學觀念、生活比喻與實務除錯，精準控時不貪多`,
-          tone: 'calm-instructional',
           sourceUrls: [],
         }
       : undefined,
@@ -433,10 +473,17 @@ async function main() {
       );
       if (activeProvider === 'openformosa' && res.mode !== 'openformosa') {
         activeProvider = 'browser-fallback';
+      } else if (activeProvider === 'moss-tts' && res.mode !== 'moss-tts') {
+        activeProvider = 'browser-fallback';
       }
       scene.tts = {
         ...scene.tts,
-        provider: res.mode === 'openformosa' ? 'openformosa' : activeProvider,
+        provider:
+          res.mode === 'openformosa'
+            ? 'openformosa'
+            : res.mode === 'moss-tts'
+            ? 'moss-tts'
+            : activeProvider,
         status: 'ready',
         audioUrl: res.audioUrl,
         actualDurationSec: res.durationSec,
@@ -575,12 +622,37 @@ async function main() {
       },
     });
 
-    // Stage 6: Post-render Audio QA
-    console.log('[6/6] 執行渲染後音訊驗證 (Audio QA)...');
-    const expectAudio = project.scenes.some(
+    // Stage 6: Post-render audio and per-scene visual QA
+    console.log('[6/6] 執行渲染後音訊與逐場景 AI 視覺驗證...');
+    const expectAudio = Boolean(project.backgroundMusic?.url) || project.scenes.some(
       (s) => Boolean(s.tts?.audioUrl && s.tts?.status === 'ready')
     );
-    const mediaQa = inspectRenderedMedia(outputPath, { expectAudio });
+    const audioQa = inspectRenderedMedia(outputPath, { expectAudio });
+    const qaDirectory = path.join(OUTPUT_DIR, 'qa', safeId);
+    const visualQa = await inspectSceneVisuals({
+      scenes: project.scenes,
+      snapshotDirectory: qaDirectory,
+      snapshotUrlBase: `/output/qa/${safeId}`,
+      captureSnapshot: async (task, imagePath) => {
+        await renderStill({
+          composition,
+          serveUrl: bundleLocation,
+          output: imagePath,
+          frame: Math.min(composition.durationInFrames - 1, task.frame),
+          inputProps,
+          imageFormat: 'png',
+          browserExecutable,
+        });
+      },
+      evaluateSnapshot: (task, imagePath) => compareSceneSnapshotWithLlm({
+        imagePath,
+        visualDescription: task.visualDescription,
+        sceneTitle: task.title,
+        sceneScript: task.script,
+        llmConfig: project.llmConfig,
+      }),
+    });
+    const mediaQa = combineMediaQa(audioQa, visualQa);
     console.log(`      ${mediaQa.summary}`);
 
     const totalSec = project.scenes.reduce((sum, s) => sum + (Number(s.durationSeconds) || 0), 0);
@@ -595,7 +667,7 @@ async function main() {
     fs.writeFileSync(projectFilePath, JSON.stringify(savedRecord, null, 2), 'utf8');
 
     if (!mediaQa.passed) {
-      throw new Error(`Audio QA 未通過：${mediaQa.summary}`);
+      throw new Error(`渲染 QA 未通過：${mediaQa.summary}`);
     }
     console.log(`\n完成！影片已輸出並通過驗證：${outputPath}`);
   } finally {

@@ -56,6 +56,9 @@ export async function buildProjectExportZip(params: {
       ...(project.ttsConfig.omniVoice
         ? { omniVoice: { ...project.ttsConfig.omniVoice, apiKey: '' } }
         : {}),
+      ...(project.ttsConfig.mossTts
+        ? { mossTts: { ...project.ttsConfig.mossTts, apiKey: '' } }
+        : {}),
     },
   };
   const projectJson = JSON.stringify(exportProject, null, 2);

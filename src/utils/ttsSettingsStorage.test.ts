@@ -113,6 +113,52 @@ describe('ttsSettingsStorage', () => {
     expect(updated.scenes[1].tts.provider).toBe('ming-3.0');
   });
 
+  it('saves, loads, and applies MOSS-TTS settings with a custom voice', () => {
+    const localStorage = createMemoryStorage();
+    (globalThis as { window?: unknown }).window = { localStorage };
+
+    saveTtsSettings({
+      ...DEFAULT_TTS_SETTINGS,
+      defaultProvider: 'moss-tts',
+      mossTts: {
+        baseUrl: 'http://127.0.0.1:8003/v1/audio/speech',
+        apiKey: '',
+        model: 'OpenMOSS-Team/MOSS-TTS-v1.5',
+        voice: 'default',
+      },
+      defaultVoice: {
+        profileId: 'voice-moss',
+        fileName: 'voice-moss.wav',
+        name: 'My MOSS Voice',
+        provider: 'moss-tts',
+      },
+    });
+
+    const loaded = loadTtsSettings();
+    const base = createEmptyProject('debug-logic');
+    base.scenes = [
+      {
+        id: 's-moss',
+        index: 0,
+        title: 'Scene MOSS',
+        subtitle: '',
+        domain: 'debug-logic',
+        template: 'title-hero',
+        durationSeconds: 10,
+        keyPoints: [],
+        script: 'Test MOSS-TTS',
+        tts: { provider: 'openformosa', voiceId: 'old', speed: 1, status: 'idle' },
+        animation: { motionStyle: 'step-reveal', accentColor: '#00C2FF', showSubtitles: true, showProgressHud: true },
+      },
+    ];
+
+    const updated = applyTtsSettings(base, loaded, { overrideProvider: true });
+    expect(updated.ttsConfig.defaultProvider).toBe('moss-tts');
+    expect(updated.ttsConfig.mossTts?.model).toBe('OpenMOSS-Team/MOSS-TTS-v1.5');
+    expect(updated.ttsConfig.customVoice?.provider).toBe('moss-tts');
+    expect(updated.scenes[0].tts).toMatchObject({ provider: 'moss-tts', voiceId: 'default' });
+  });
+
   it('saves, loads, and applies omnivoice TTS settings', () => {
     const localStorage = createMemoryStorage();
     (globalThis as { window?: unknown }).window = { localStorage };

@@ -61,6 +61,8 @@ export const TtsProgressPanel: React.FC<TtsProgressPanelProps> = ({
       ? 'Ming-3.0-TTS'
       : activeGeneratingScene?.scene.tts.provider === 'omnivoice'
       ? 'OmniVoice'
+      : activeGeneratingScene?.scene.tts.provider === 'moss-tts'
+      ? 'MOSS-TTS'
       : activeGeneratingScene?.scene.tts.provider === 'browser-fallback' || stage.device === 'cloud'
       ? 'Edge TTS'
       : 'BlueMagpie-TTS';

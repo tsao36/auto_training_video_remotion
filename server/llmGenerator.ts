@@ -144,7 +144,7 @@ export async function generateIllustratedPlan(topic:string, duration:number, con
   }
   const audience=audienceHint || raw.audience || '入門學習者';
   const scenes:SceneSpec[]=[];
-  if(!redraw)report({stage:'script',detail:resume?'沿用已完成腳本':'腳本已可預覽',scriptPreview:{title:raw.title,audience,scenes:raw.scenes.map(({title,script,visualIntent})=>({title,script,visualIntent:typeof visualIntent==='string'?visualIntent:undefined}))}});
+  if(!redraw)report({stage:'script',detail:resume?'沿用已完成腳本':'腳本已可預覽',scriptPreview:{title:raw.title,audience,scenes:raw.scenes}});
   const start=redraw?redraw.sceneNumber-1:0,end=redraw?redraw.sceneNumber:count;
   for(let offset=start;offset<end;offset+=3){
     const batch=raw.scenes.slice(offset,Math.min(end,offset+3));
@@ -1849,7 +1849,7 @@ function toSceneSpecs(
   const voiceId =
     defaultTtsProvider === 'ming-3.0'
       ? 'ming-tech-zh-en'
-      : defaultTtsProvider === 'omnivoice'
+      : defaultTtsProvider === 'omnivoice' || defaultTtsProvider === 'moss-tts'
       ? 'default'
       : 'formosa-pro-tw';
   const total = payload.scenes.length;
@@ -1863,8 +1863,12 @@ function toSceneSpecs(
   return payload.scenes.map((raw, idx) => {
     const clampedTemplate = clampTemplate(raw.template, idx, total);
     const rawScript = (raw.script || raw.title || '').trim();
+    const normalizePcClientText = (value: unknown): string => String(value ?? '')
+      .replace(/Phone-A|Phone A|Phone/g, 'Laptop-A')
+      .replace(/手機客戶端|智慧型手機|智能手機|手機|行動裝置/g, '筆電')
+      .replace(/\b(?:phone|mobile|smartphone)\b/gi, 'laptop');
     const keyPoints = Array.isArray(raw.keyPoints) && raw.keyPoints.length > 0
-      ? raw.keyPoints.slice(0, 3).map((k) => String(k).slice(0, 28))
+      ? raw.keyPoints.slice(0, 3).map((k) => normalizePcClientText(k).slice(0, 28))
       : ['核心架構指標', '實機量測驗證'];
     const enforcedScript = raw.sceneRole === 'learning-preview'
       ? { script: rawScript, added: false }
@@ -1878,7 +1882,7 @@ function toSceneSpecs(
         });
     // Never truncate authored teaching content after validation. Long-form inputs are split
     // before this point, and duration normalization adjusts pacing without deleting meaning.
-    const script = enforcedScript.script;
+    const script = normalizePcClientText(enforcedScript.script);
     const explicitMetaphor = sanitizeMetaphorScene(raw.diagramData?.metaphorScene);
     const shouldInferVisualMetaphor =
       raw.sceneRole !== 'learning-preview' &&
@@ -1949,7 +1953,17 @@ function toSceneSpecs(
     const diagramData = metaphorScene
       ? { ...baseDiagram, metaphorScene }
       : baseDiagramWithoutMetaphor;
-    const modelScene = raw.diagramData?.modelScene;
+    const modelScene = raw.diagramData?.modelScene ? {
+      ...raw.diagramData.modelScene,
+      concreteObjects: raw.diagramData.modelScene.concreteObjects?.map(normalizePcClientText),
+      objectRelations: raw.diagramData.modelScene.objectRelations?.map(normalizePcClientText),
+      labels: raw.diagramData.modelScene.labels?.map(normalizePcClientText),
+      objects: raw.diagramData.modelScene.objects?.map((object) => ({
+        ...object,
+        label: normalizePcClientText(object.label),
+        kind: /phone|mobile|smartphone|手機|行動裝置/i.test(normalizePcClientText(object.label)) ? 'laptop' : object.kind,
+      })),
+    } : undefined;
     if (modelScene) {
       diagramData.modelScene = modelScene;
     }
@@ -1967,7 +1981,7 @@ function toSceneSpecs(
       keyPoints,
       script,
       captions: generateCaptionsFromScript(script, Math.max(3, Math.round(raw.durationSeconds || 8))),
-      visualDescription: raw.visualDescription || `Remotion ${template} 搭配 ${effect} 特效`,
+      visualDescription: normalizePcClientText(raw.visualDescription || `Remotion ${template} 搭配 ${effect} 特效`),
       remotionPrimitives: resolveScenePrimitives(
         outlineText || '',
         raw.title || `Scene ${idx + 1}`,
@@ -1997,7 +2011,7 @@ function toSceneSpecs(
 
 const SEMANTIC_3D_PATTERNS: Array<{ kind: Scene3dObjectKind; label: string; pattern: RegExp }> = [
   { kind: 'router', label: 'Wi-Fi access point', pattern: /\b(?:access point|ap|router)\b|路由器|基地台/i },
-  { kind: 'laptop', label: 'Laptop / PC', pattern: /\b(?:laptop|pc|client)\b|筆電|電腦/i },
+  { kind: 'laptop', label: 'Laptop / PC', pattern: /\b(?:laptop|pc|client|phone|mobile|smartphone)\b|筆電|電腦|手機|行動裝置/i },
   { kind: 'transmitter', label: 'Signal transmitter', pattern: /發射器|發送器|transmitter/i },
   { kind: 'receiver', label: 'Signal receiver', pattern: /接收器|receiver/i },
   { kind: 'room', label: 'Room', pattern: /房間|空間|room/i },
@@ -2201,7 +2215,7 @@ async function generatePptxPlan(
   const voiceId =
     provider === 'ming-3.0'
       ? 'ming-tech-zh-en'
-      : provider === 'omnivoice'
+      : provider === 'omnivoice' || provider === 'moss-tts'
       ? 'default'
       : 'formosa-pro-tw';
   const targetDuration = Math.max(
@@ -2917,6 +2931,7 @@ export async function generateVideoPlanWithLlm(input: GeneratePlanParams): Promi
 - The project target is at least 80% concrete-3d teaching/application scenes, while abstract title, recap, quote, KPI, checklist, and flow scenes remain abstract-remotion. Do not force physical props into those scenes merely to satisfy the ratio.
 - For concrete-3d, provide 2–4 concreteObjects, objectRelations, 2–4 matching objects, and 1–3 camera shots. Remotion may add only abstractOverlays for invisible signal, state, labels, or captions.
 - For abstract-remotion, keep concreteObjects empty, specify remotionElements such as "caption", "flow", "comparison", "checklist", "timeline", "state", "metric", or "question-box", and keep remotionPrimitives runtime-valid.
+- PC TEAM RULE: every wireless or network client is a laptop/PC; never generate or depict a phone, smartphone, tablet as the client, or a Phone-A label. Use laptop, Laptop-A, or PC-A and 3D kind "laptop" for the client role.
 - Use preset "wifi-ap-pc" only for an actual access-point/PC exchange. Other concrete scenes still use concrete semantic kinds rather than falling back to generic cubes or spheres.
 - Act as a technical 3D director. Define 2–4 objects with id, label, kind, shape, startPosition, endPosition, startRotation?, endRotation?, targetSize?. kind MUST be one of: router, laptop, person, wall, room, signal, transmitter, receiver, obstacle, toy-car, windmill, magnifying-glass, door, light, lock, bed, pet, checkmark, arrow-path, switch, device, question-box, face, heart, disc, ball, plant, packet, generic. Prefer semantic kinds named in visualDescription; NEVER invent box/sphere objects when a semantic object is named. Positions are Three.js world coordinates and must fit x=-3..3, y=-0.5..2, z=-2..2.
 - Define 1–3 shots whose durationSeconds sum to the scene duration. Each shot has camera (wide|medium|close-up|top|orbit), action, focus, and optional cameraFrom/cameraTo/lookAt vectors.
@@ -3372,6 +3387,7 @@ Return JSON: { "script": "..." }`;
         ? childAudience
           ? `KID-SAFE EXPLAINER MODE (configured audience: "${params.audience}"):
 - Write for a curious young child with ZERO background in engineering or technical vocabulary.
+- PC TEAM RULE: every wireless or network client is a laptop/PC; never introduce a phone, smartphone, or Phone-A as the client. Use laptop, Laptop-A, or PC-A.
 - NEVER lead with a technical term, acronym, or raw number/unit. Start from a concrete, everyday, kid-scale picture (toys, playgrounds, sharing snacks, a crowded hallway, etc.).
 - Ban raw engineering jargon, acronyms, and numeric specs from the spoken script; if a name is unavoidable, invent one simple, friendly nickname and reuse it.
 - Keep sentences short (roughly 12 words or fewer), warm, and concrete.

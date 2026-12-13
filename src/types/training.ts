@@ -28,7 +28,7 @@ export type VisualTemplate =
   | 'summary-takeaways'
   | 'pptx-slide';
 
-export type TtsProvider = 'openformosa' | 'ming-3.0' | 'omnivoice' | 'browser-fallback';
+export type TtsProvider = 'openformosa' | 'ming-3.0' | 'omnivoice' | 'moss-tts' | 'browser-fallback';
 export type Scene3dMode = 'procedural' | 'blender-models';
 
 export const CONTENT_LANGUAGES = [
@@ -602,6 +602,7 @@ export interface TeachingBeat {
 
 export interface SceneSpec {
   beats?: TeachingBeat[];
+  wirelessShot?: import('../../previews/scene2/Storybook').Shot;
   illustratedBoard?: import('../utils/illustratedBoard').IllustratedBoard;
   id: string;
   index: number;
@@ -635,7 +636,7 @@ export interface BackgroundMusicConfig {
 }
 
 export interface TtsEngineConfig {
-  defaultProvider: 'openformosa' | 'ming-3.0' | 'omnivoice';
+  defaultProvider: 'openformosa' | 'ming-3.0' | 'omnivoice' | 'moss-tts';
   openformosa: {
     baseUrl: string;
     apiKey: string;
@@ -655,17 +656,23 @@ export interface TtsEngineConfig {
     model: string;
     voice: string;
   };
+  mossTts?: {
+    baseUrl: string;
+    apiKey: string;
+    model: string;
+    voice: string;
+  };
   customVoice?: {
     profileId?: string;
     fileName: string;
     name: string;
     durationSec?: number;
-    provider?: 'openformosa' | 'ming-3.0' | 'omnivoice';
+    provider?: 'openformosa' | 'ming-3.0' | 'omnivoice' | 'moss-tts';
     remoteVoiceId?: string;
   };
 }
 
-export type VoiceProfileProvider = 'openformosa' | 'ming-3.0' | 'omnivoice';
+export type VoiceProfileProvider = 'openformosa' | 'ming-3.0' | 'omnivoice' | 'moss-tts';
 export type VoiceProfileTrainingStatus = 'untrained' | 'trained' | 'reference-only' | 'failed';
 
 export interface VoiceProfile {

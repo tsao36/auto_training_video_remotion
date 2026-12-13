@@ -647,10 +647,10 @@ export function App() {
     idx: number,
     action: 'sync-visual-to-script' | 'rewrite-script-no-read' | 'regenerate-both' | 'custom-tweak',
     customPrompt?: string
-  ) => {
+  ): Promise<boolean> => {
     const scene = project.scenes[idx];
-    if (!scene) return;
-    if (action === 'custom-tweak' && !customPrompt?.trim()) return;
+    if (!scene) return false;
+    if (action === 'custom-tweak' && !customPrompt?.trim()) return false;
     setSceneAiLoading(action);
     setAiNotice(null);
     try {
@@ -677,8 +677,10 @@ export function App() {
       updateScene(idx, data.scenePatch);
       if (action === 'custom-tweak') setSceneTweakPrompt('');
       if (data.note) setAiNotice(data.note);
+      return true;
     } catch (err) {
       setAiNotice(err instanceof Error ? err.message : 'AI 更新失敗');
+      return false;
     } finally {
       setSceneAiLoading(null);
     }
@@ -800,6 +802,8 @@ export function App() {
             ? project.ttsConfig.mingTts.speaker
             : project.ttsConfig.defaultProvider === 'omnivoice'
             ? project.ttsConfig.omniVoice?.voice || 'default'
+            : project.ttsConfig.defaultProvider === 'moss-tts'
+            ? project.ttsConfig.mossTts?.voice || 'default'
             : project.ttsConfig.openformosa.voice,
         speed: 1.0,
         status: 'idle',
@@ -870,6 +874,7 @@ export function App() {
         profile = await trainVoiceProfile(profile.id, {
           provider: opts.provider,
           omniVoice: project.ttsConfig.omniVoice,
+          mossTts: project.ttsConfig.mossTts,
           openformosa: project.ttsConfig.openformosa,
           mingTts: project.ttsConfig.mingTts,
           referenceText: opts.referenceText,
@@ -944,6 +949,7 @@ export function App() {
           durationSeconds: scene.durationSeconds,
           openformosa: project.ttsConfig.openformosa,
           omniVoice: project.ttsConfig.omniVoice,
+          mossTts: project.ttsConfig.mossTts,
           mingTts: project.ttsConfig.mingTts,
           customVoice: project.ttsConfig.customVoice,
         }),
@@ -1021,7 +1027,11 @@ export function App() {
     // Local TTS engines (BlueMagpie / Ming-3.0 / OmniVoice) serialize inference on a single model lock;
     // firing 6 concurrent requests causes later scenes to wait >300s in the HTTP queue and time out.
     const usesLocalTts = queue.some(
-      ({ s }) => s.tts.provider === 'openformosa' || s.tts.provider === 'ming-3.0' || s.tts.provider === 'omnivoice'
+      ({ s }) =>
+        s.tts.provider === 'openformosa' ||
+        s.tts.provider === 'ming-3.0' ||
+        s.tts.provider === 'omnivoice' ||
+        s.tts.provider === 'moss-tts'
     );
     const workerCount = usesLocalTts ? 1 : 6;
 
@@ -1056,6 +1066,7 @@ export function App() {
               language: languageSnapshot || DEFAULT_CONTENT_LANGUAGE,
               speed: s.tts.speed,
               omniVoice: ttsConfigSnapshot.omniVoice,
+              mossTts: ttsConfigSnapshot.mossTts,
               durationSeconds: s.durationSeconds,
               openformosa: ttsConfigSnapshot.openformosa,
               mingTts: ttsConfigSnapshot.mingTts,
@@ -1624,10 +1635,10 @@ export function App() {
           onOpenProject={handleSelectSavedProject}
           onOpenPlayer={(projectId) => void openPlayerMode(projectId)}
           onDeleteProject={handleDeleteSavedProject}
-          onIllustrate={async (topic,durationSeconds,audience,language,stageModels,onStage,history,sceneNumber)=>{
+          onIllustrate={async (topic,durationSeconds,audience,language,stageModels,onStage,history,sceneNumber,correction)=>{
             if(renderState.active)throw Error('已有影片正在輸出，請等待完成。');
             const events:StageEvent[]=[...history];
-            const redraw=sceneNumber===undefined?undefined:{sceneNumber,correction:history.filter(event=>event.state==='error'&&event.sceneNumbers?.includes(sceneNumber)).at(-1)?.detail};
+            const redraw=sceneNumber===undefined?undefined:{sceneNumber,correction:correction || history.filter(event=>event.state==='error'&&event.sceneNumbers?.includes(sceneNumber)).at(-1)?.detail};
             const response=await fetch('/api/llm/illustrated-plan',{method:'POST',headers:{'Content-Type':'application/json',Accept:'application/x-ndjson'},body:JSON.stringify({topic,durationSeconds,audience,language,stageModels,resume:sceneCheckpoint(history),redraw,llmConfig:project.llmConfig})});
             const plan=await readIllustratedPlan(response,event=>{events.push(event);onStage(event);});
             if(!Array.isArray(plan.scenes)||!plan.scenes.length||plan.scenes.some((scene:TrainingProject['scenes'][number])=>!scene?.illustratedBoard?.scenery?.length||!scene.illustratedBoard.props?.length))throw Error('插畫分鏡不完整，未建立專案。請重新生成。');
@@ -2532,6 +2543,7 @@ export function App() {
                         <option value="openformosa">OpenFormosa (預設)</option>
                         <option value="ming-3.0">Ming-3.0-TTS (預設)</option>
                         <option value="omnivoice">OmniVoice (600+ 語言開源)</option>
+                        <option value="moss-tts">MOSS-TTS (零樣本聲音複製)</option>
                         <option value="browser-fallback">瀏覽器即時試聽</option>
                       </select>
                       <input
@@ -2542,7 +2554,13 @@ export function App() {
                         onChange={(e) => {
                           const f = e.target.files?.[0];
                           e.target.value = '';
-                          if (f) void uploadVoiceSample(f);
+                          if (f) {
+                            const provider = selectedScene.tts.provider;
+                            void uploadVoiceSample(f, {
+                              provider: provider === 'browser-fallback' ? 'openformosa' : provider,
+                              trainNow: true,
+                            });
+                          }
                         }}
                       />
                       {voiceRecorderOpen && (
@@ -2553,6 +2571,8 @@ export function App() {
                               ? 'ming-3.0'
                               : selectedScene.tts.provider === 'omnivoice'
                               ? 'omnivoice'
+                              : selectedScene.tts.provider === 'moss-tts'
+                              ? 'moss-tts'
                               : 'openformosa'
                           }
                           uploading={voiceUploading}
@@ -2618,12 +2638,12 @@ export function App() {
                           {project.ttsConfig.customVoice &&
                             !voiceProfiles.some((p) => p.fileName === project.ttsConfig.customVoice?.fileName) && (
                               <option value={project.ttsConfig.customVoice.fileName}>
-                                {project.ttsConfig.customVoice.name}p.provider === 'omnivoice' ? 'OmniVoice' : 
+                                {project.ttsConfig.customVoice.name}
                               </option>
                             )}
                           {voiceProfiles.map((p) => {
                             const tag = p.provider
-                              ? ` (${p.provider === 'ming-3.0' ? 'Ming-3.0' : 'OpenFormosa'}${p.trainingStatus === 'trained' ? ' · 已訓練' : ''})`
+                              ? ` (${p.provider === 'ming-3.0' ? 'Ming-3.0' : p.provider === 'omnivoice' ? 'OmniVoice' : p.provider === 'moss-tts' ? 'MOSS-TTS' : 'OpenFormosa'}${p.trainingStatus === 'trained' ? ' · 已訓練' : ''})`
                               : '';
                             return (
                               <option key={p.id} value={p.fileName}>
@@ -3541,6 +3561,83 @@ export function App() {
                 </div>
 
                 <div className="p-3.5 rounded-xl bg-slate-900/80 border border-slate-800 space-y-2.5">
+                  <div className="flex items-center gap-2 text-xs font-bold text-amber-300">
+                    <Sparkles className="w-4 h-4" /> MOSS-TTS v1.5
+                  </div>
+                  <div>
+                    <label htmlFor="cfg-moss-url" className="block text-[11px] text-slate-400 mb-1">推論伺服器 URL</label>
+                    <input
+                      id="cfg-moss-url"
+                      type="text"
+                      value={project.ttsConfig.mossTts?.baseUrl ?? 'http://127.0.0.1:8003/v1/audio/speech'}
+                      onChange={(e) =>
+                        setProject((p) => ({
+                          ...p,
+                          ttsConfig: {
+                            ...p.ttsConfig,
+                            mossTts: {
+                              baseUrl: e.target.value,
+                              apiKey: p.ttsConfig.mossTts?.apiKey ?? '',
+                              model: p.ttsConfig.mossTts?.model ?? 'OpenMOSS-Team/MOSS-TTS-v1.5',
+                              voice: p.ttsConfig.mossTts?.voice ?? 'default',
+                            },
+                          },
+                        }))
+                      }
+                      className="w-full px-2.5 py-1.5 rounded bg-slate-950 border border-slate-700 text-xs text-white"
+                    />
+                  </div>
+                  <div className="grid grid-cols-2 gap-2">
+                    <div>
+                      <label htmlFor="cfg-moss-model" className="block text-[11px] text-slate-400 mb-1">Model</label>
+                      <input
+                        id="cfg-moss-model"
+                        type="text"
+                        value={project.ttsConfig.mossTts?.model ?? 'OpenMOSS-Team/MOSS-TTS-v1.5'}
+                        onChange={(e) =>
+                          setProject((p) => ({
+                            ...p,
+                            ttsConfig: {
+                              ...p.ttsConfig,
+                              mossTts: {
+                                baseUrl: p.ttsConfig.mossTts?.baseUrl ?? 'http://127.0.0.1:8003/v1/audio/speech',
+                                apiKey: p.ttsConfig.mossTts?.apiKey ?? '',
+                                model: e.target.value,
+                                voice: p.ttsConfig.mossTts?.voice ?? 'default',
+                              },
+                            },
+                          }))
+                        }
+                        className="w-full px-2.5 py-1.5 rounded bg-slate-950 border border-slate-700 text-xs text-white"
+                      />
+                    </div>
+                    <div>
+                      <label htmlFor="cfg-moss-voice" className="block text-[11px] text-slate-400 mb-1">Voice</label>
+                      <input
+                        id="cfg-moss-voice"
+                        type="text"
+                        value={project.ttsConfig.mossTts?.voice ?? 'default'}
+                        onChange={(e) =>
+                          setProject((p) => ({
+                            ...p,
+                            ttsConfig: {
+                              ...p.ttsConfig,
+                              mossTts: {
+                                baseUrl: p.ttsConfig.mossTts?.baseUrl ?? 'http://127.0.0.1:8003/v1/audio/speech',
+                                apiKey: p.ttsConfig.mossTts?.apiKey ?? '',
+                                model: p.ttsConfig.mossTts?.model ?? 'OpenMOSS-Team/MOSS-TTS-v1.5',
+                                voice: e.target.value,
+                              },
+                            },
+                          }))
+                        }
+                        className="w-full px-2.5 py-1.5 rounded bg-slate-950 border border-slate-700 text-xs text-white"
+                      />
+                    </div>
+                  </div>
+                </div>
+
+                <div className="p-3.5 rounded-xl bg-slate-900/80 border border-slate-800 space-y-2.5">
                   <div className="flex items-center gap-2 text-xs font-bold text-emerald-300">
                     <Volume2 className="w-4 h-4" /> OmniVoice (k2-fsa/OmniVoice)
                   </div>
@@ -3593,7 +3690,7 @@ export function App() {
                 </div>
 
                 <div className="text-[11px] text-slate-400 leading-relaxed bg-slate-900/50 p-3 rounded-lg border border-slate-800/80">
-                  提示：若尚未啟動本地 BlueMagpie-TTS、Ming-3.0-TTS 或 OmniVoice 伺服器，系統會自動切換至神經網路語音或相容時序音軌供 Remotion 預覽與輸出測試，確保流程不中斷。
+                  提示：若尚未啟動本地 BlueMagpie-TTS、Ming-3.0-TTS、OmniVoice 或 MOSS-TTS 伺服器，系統會自動切換至神經網路語音或相容時序音軌供 Remotion 預覽與輸出測試，確保流程不中斷。
                 </div>
               </div>
             )}
@@ -3652,7 +3749,10 @@ export function App() {
         onApprove={approveTechnicalTerms}
       />
 
-      {illustratedReviewOpen && <IllustratedReviewDialog project={project} onClose={()=>setIllustratedReviewOpen(false)} onApprove={async()=>{
+      {illustratedReviewOpen && <IllustratedReviewDialog project={project} onClose={()=>setIllustratedReviewOpen(false)} onRecreateScene={async(index)=>{
+        const recreated=await regenerateSceneWithAi(index,'custom-tweak','重新建立一版清楚、有因果動作且適合此旁白的插畫分鏡；保留旁白、角色與場景連續性。');
+        if(!recreated)throw Error('重新建立此幕失敗，原分鏡未變更。');
+      }} onApprove={async()=>{
         const report=evaluateProjectQuality(project,{requireAudio:false});
         if(report.errorCount)throw Error(report.issues.filter(issue=>issue.level==='error').map(issue=>issue.message).join('；'));
         const approved={...project,illustratedReview:{...project.illustratedReview,audience:project.illustratedReview?.audience||project.brief?.audience||'入門學習者'}};
