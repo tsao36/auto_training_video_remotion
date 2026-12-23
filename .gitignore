@@ -4,6 +4,8 @@ node_modules/
 .env.*.local
 .venv/
 .venv312/
+.moss-tts-nano/
+.modly/
 __pycache__/
 dist/
 output/

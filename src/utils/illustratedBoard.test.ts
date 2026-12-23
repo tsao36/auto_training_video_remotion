@@ -45,10 +45,13 @@ describe('parseIllustratedBoard', () => {
     expect(getCharacterStudioObjectPaths(studioAsset)).not.toEqual(getCharacterStudioObjectPaths({...studioAsset,id:'pc-laptop'}));
   });
   it('stores local Character Studio media paths and rejects external asset URLs', () => {
-    const studioAsset={id:'uploaded-router',name:'上傳路由器',category:'item',style:'uploaded',pose:'standing',skin:'#CBD5E1',hair:'#0F172A',shirt:'#CBD5E1',accent:'#22D3EE',imageUrl:'/characters/uploaded-router-a1.png',modelUrl:'/characters/uploaded-router-b2.glb'};
+    const studioAsset={id:'uploaded-router',name:'上傳路由器',englishName:'Wi-Fi router / access point',scriptMention:'路由器收到筆電發出的訊號。',category:'item',style:'uploaded',pose:'standing',skin:'#CBD5E1',hair:'#0F172A',shirt:'#CBD5E1',accent:'#22D3EE',artStyle:'technical-3d',imageUrl:'/characters/uploaded-router-a1.png',modelUrl:'/characters/uploaded-router-b2.glb'};
     const parsed=parseIllustratedBoard({...board,props:[{...prop,studioAsset}]});
     expect(parsed.props[0].studioAsset?.imageUrl).toBe(studioAsset.imageUrl);
     expect(parsed.props[0].studioAsset?.modelUrl).toBe(studioAsset.modelUrl);
+    expect(parsed.props[0].studioAsset?.artStyle).toBe(studioAsset.artStyle);
+    expect(parsed.props[0].studioAsset?.englishName).toBe(studioAsset.englishName);
+    expect(parsed.props[0].studioAsset?.scriptMention).toBe(studioAsset.scriptMention);
     expect(()=>parseIllustratedBoard({...board,props:[{...prop,studioAsset:{...studioAsset,imageUrl:'https://example.com/router.png'}}]})).toThrow('僅允許 Character Studio 上傳資產路徑');
   });
   it('resolves known semantic object IDs to authored packet artwork without model paths', () => {

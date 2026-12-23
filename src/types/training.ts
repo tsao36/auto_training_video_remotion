@@ -706,7 +706,7 @@ export const DEFAULT_VIDEO_CAPTION_STYLE: VideoCaptionStyle = {
   backgroundOpacity: 0.9,
 };
 
-export type VideoThemeId = 'amber-explainer';
+export type VideoThemeId = 'amber-explainer' | 'blueprint' | 'chalkboard' | 'swiss-motion' | 'neon-tubes';
 
 export interface ProductionReviewState {
   brief: ReviewDecision;

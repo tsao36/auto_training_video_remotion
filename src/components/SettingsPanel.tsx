@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Check, Cpu, Loader2, Mic, Pencil, Sliders, Sparkles, Star, Trash2, Upload, Volume2, X } from 'lucide-react';
+import { Check, CopyPlus, Cpu, Loader2, Mic, Pencil, Sliders, Sparkles, Star, Trash2, Upload, Volume2, X } from 'lucide-react';
 import {
   CONTENT_LANGUAGES,
   ContentLanguage,
@@ -33,6 +33,19 @@ const DEFAULT_PREVIEW_TEXTS: Record<ContentLanguage, string> = {
   'ko-KR': '안녕하세요, 기술 교육 과정에 오신 것을 환영합니다. 맞춤 음성의 미리 듣기입니다.',
 };
 
+const VOICE_PROVIDER_OPTIONS: Array<{ value: VoiceProfileProvider; label: string; shortLabel: string }> = [
+  { value: 'openformosa', label: 'OpenFormosa (BlueMagpie-TTS)', shortLabel: 'OpenFormosa' },
+  { value: 'ming-3.0', label: 'Ming-3.0-TTS', shortLabel: 'Ming-3.0' },
+  { value: 'omnivoice', label: 'OmniVoice', shortLabel: 'OmniVoice' },
+  { value: 'moss-tts', label: 'MOSS-TTS（零樣本克隆）', shortLabel: 'MOSS-TTS' },
+];
+
+const getVoiceProviderShortLabel = (provider: VoiceProfileProvider) =>
+  VOICE_PROVIDER_OPTIONS.find((option) => option.value === provider)?.shortLabel ?? provider;
+
+const buildRetrainedVoiceName = (baseName: string, provider: VoiceProfileProvider) =>
+  `${baseName} (${getVoiceProviderShortLabel(provider)})`.slice(0, 40);
+
 const formatCreatedAt = (iso: string) => {
   const d = new Date(iso);
   return Number.isNaN(d.getTime())
@@ -40,7 +53,11 @@ const formatCreatedAt = (iso: string) => {
     : d.toLocaleString('zh-TW', { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' });
 };
 
-export const SettingsPanel: React.FC = () => {
+interface SettingsPanelProps {
+  mode?: 'all' | 'voices';
+}
+
+export const SettingsPanel: React.FC<SettingsPanelProps> = ({ mode = 'all' }) => {
   const [settings, setSettings] = useState<TtsSettings>(() => loadTtsSettings());
   const [profiles, setProfiles] = useState<VoiceProfile[]>([]);
   const [loading, setLoading] = useState(true);
@@ -51,6 +68,10 @@ export const SettingsPanel: React.FC = () => {
   const [recorderOpen, setRecorderOpen] = useState(false);
   const [creating, setCreating] = useState(false);
   const [trainingId, setTrainingId] = useState<string | null>(null);
+  const [retrainSourceId, setRetrainSourceId] = useState<string | null>(null);
+  const [retrainProvider, setRetrainProvider] = useState<VoiceProfileProvider>('openformosa');
+  const [retrainName, setRetrainName] = useState('');
+  const [retrainNameTouched, setRetrainNameTouched] = useState(false);
   const [previewText, setPreviewText] = useState<string>(DEFAULT_PREVIEW_TEXTS[DEFAULT_CONTENT_LANGUAGE]);
   const [previewTextTouched, setPreviewTextTouched] = useState(false);
   const [previewingId, setPreviewingId] = useState<string | null>(null);
@@ -79,9 +100,10 @@ export const SettingsPanel: React.FC = () => {
   };
 
   useEffect(() => {
+    if (mode === 'voices') return;
     void checkOpenFormosaHealth(settings.openformosa.baseUrl);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [mode]);
 
   const updateSettings = (patch: Partial<TtsSettings>) => {
     setSettings((prev) => {
@@ -168,6 +190,44 @@ export const SettingsPanel: React.FC = () => {
     }
   };
 
+  const openRetrainAsNew = (profile: VoiceProfile) => {
+    const alternateProvider =
+      VOICE_PROVIDER_OPTIONS.find((option) => option.value !== profile.provider)?.value ?? trainProvider;
+    setRetrainSourceId(profile.id);
+    setRetrainProvider(alternateProvider);
+    setRetrainName(buildRetrainedVoiceName(profile.name, alternateProvider));
+    setRetrainNameTouched(false);
+    setMessage(null);
+  };
+
+  const handleRetrainAsNew = async (profile: VoiceProfile) => {
+    setTrainingId(profile.id);
+    setMessage(null);
+    try {
+      const created = await trainVoiceProfile(profile.id, {
+        provider: retrainProvider,
+        createNew: true,
+        newName: retrainName.trim() || undefined,
+        openformosa: settings.openformosa,
+        omniVoice: settings.omniVoice,
+        mossTts: settings.mossTts,
+        mingTts: settings.mingTts,
+        referenceText: profile.referenceText,
+        language: scriptLanguage,
+      });
+      setProfiles((prev) => [...prev, created]);
+      setRetrainSourceId(null);
+      setMessage({
+        kind: 'ok',
+        text: `已從「${profile.name}」以 ${getVoiceProviderShortLabel(retrainProvider)} 建立新聲線「${created.name}」：${created.trainingNote || '已完成訓練'}`,
+      });
+    } catch (err) {
+      setMessage({ kind: 'error', text: err instanceof Error ? err.message : '以其他 TTS 建立新聲線失敗' });
+    } finally {
+      setTrainingId(null);
+    }
+  };
+
   const handlePreviewVoice = async (profile: VoiceProfile) => {
     const provider = profile.provider ?? trainProvider;
     const text = previewText.trim() || DEFAULT_PREVIEW_TEXTS[scriptLanguage];
@@ -231,6 +291,7 @@ export const SettingsPanel: React.FC = () => {
 
   return (
     <div className="space-y-8">
+      {mode === 'all' && (
       <section aria-labelledby="settings-tts" className="space-y-4">
         <div>
           <h2 id="settings-tts" className="text-sm font-bold text-slate-100 flex items-center gap-2">
@@ -488,6 +549,7 @@ export const SettingsPanel: React.FC = () => {
           </div>
         </div>
       </section>
+      )}
 
       <section aria-labelledby="settings-voices" className="space-y-4">
         <div>
@@ -745,6 +807,27 @@ export const SettingsPanel: React.FC = () => {
                         </button>
                         <button
                           type="button"
+                          disabled={trainingId === p.id || isPreviewing}
+                          onClick={() => {
+                            if (retrainSourceId === p.id) {
+                              setRetrainSourceId(null);
+                            } else {
+                              openRetrainAsNew(p);
+                            }
+                          }}
+                          aria-expanded={retrainSourceId === p.id}
+                          title="使用此聲線的原始錄音，以其他 TTS 模型重新訓練並另建一個新的聲線"
+                          className={`px-2 py-1.5 rounded-md text-[11px] font-semibold flex items-center gap-1 border transition disabled:opacity-50 ${
+                            retrainSourceId === p.id
+                              ? 'bg-cyan-500/20 border-cyan-500/50 text-cyan-200'
+                              : 'bg-sky-500/15 border-sky-500/40 text-sky-200 hover:bg-sky-500/25'
+                          }`}
+                        >
+                          <CopyPlus className="w-3 h-3" />
+                          其他 TTS 另建
+                        </button>
+                        <button
+                          type="button"
                           onClick={() => updateSettings({ defaultVoice: isDefault ? undefined : toCustomVoice(p) })}
                           aria-pressed={isDefault}
                           title={isDefault ? '取消預設' : '設為新專案預設聲線'}
@@ -777,6 +860,81 @@ export const SettingsPanel: React.FC = () => {
                         </button>
                       </div>
                     </div>
+
+                    {retrainSourceId === p.id && (
+                      <div className="p-3 rounded-lg border border-sky-500/35 bg-sky-950/20 flex flex-wrap items-end gap-2.5">
+                        <div className="w-52">
+                          <label htmlFor={`retrain-provider-${p.id}`} className={labelCls}>
+                            選擇其他 TTS 模型
+                          </label>
+                          <select
+                            id={`retrain-provider-${p.id}`}
+                            value={retrainProvider}
+                            onChange={(e) => {
+                              const nextProvider = e.target.value as VoiceProfileProvider;
+                              setRetrainProvider(nextProvider);
+                              if (!retrainNameTouched) {
+                                setRetrainName(buildRetrainedVoiceName(p.name, nextProvider));
+                              }
+                            }}
+                            className={inputCls}
+                          >
+                            {VOICE_PROVIDER_OPTIONS.map((option) => (
+                              <option key={option.value} value={option.value}>
+                                {option.label}
+                                {p.provider === option.value ? '（目前模型）' : ''}
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+                        <div className="flex-1 min-w-[200px]">
+                          <label htmlFor={`retrain-name-${p.id}`} className={labelCls}>
+                            新聲線名稱（保留原聲線不覆蓋）
+                          </label>
+                          <input
+                            id={`retrain-name-${p.id}`}
+                            type="text"
+                            maxLength={40}
+                            value={retrainName}
+                            onChange={(e) => {
+                              setRetrainName(e.target.value);
+                              setRetrainNameTouched(true);
+                            }}
+                            onKeyDown={(e) => {
+                              if (e.key === 'Enter' && trainingId !== p.id) {
+                                void handleRetrainAsNew(p);
+                              }
+                              if (e.key === 'Escape') {
+                                setRetrainSourceId(null);
+                              }
+                            }}
+                            placeholder={buildRetrainedVoiceName(p.name, retrainProvider)}
+                            className={inputCls}
+                          />
+                        </div>
+                        <button
+                          type="button"
+                          disabled={trainingId === p.id}
+                          onClick={() => void handleRetrainAsNew(p)}
+                          className="px-3 py-1.5 rounded-lg bg-sky-400 hover:bg-sky-300 text-slate-950 text-xs font-bold flex items-center gap-1.5 transition disabled:opacity-50"
+                        >
+                          {trainingId === p.id ? (
+                            <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                          ) : (
+                            <CopyPlus className="w-3.5 h-3.5" />
+                          )}
+                          {trainingId === p.id ? '建立訓練中...' : '建立並訓練新聲線'}
+                        </button>
+                        <button
+                          type="button"
+                          disabled={trainingId === p.id}
+                          onClick={() => setRetrainSourceId(null)}
+                          className="px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs font-semibold transition disabled:opacity-50"
+                        >
+                          取消
+                        </button>
+                      </div>
+                    )}
 
                     {preview && (
                       <div

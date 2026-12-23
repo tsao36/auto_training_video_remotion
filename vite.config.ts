@@ -25,6 +25,9 @@ export default defineConfig({
       '@': fileURLToPath(new URL('./src', import.meta.url)),
     },
   },
+  optimizeDeps: {
+    entries: ['index.html'],
+  },
   server: {
     host: process.env.HOST || '127.0.0.1',
     open: process.env.OPEN === 'true',
@@ -35,11 +38,21 @@ export default defineConfig({
       ignored: [
         '**/.venv/**',
         '**/.venv312/**',
+        '**/.modly/**',
+        '**/.moss-tts-nano/**',
+        '**/.corrupted-backup/**',
         '**/__pycache__/**',
         '**/dist/**',
+        '**/coverage/**',
         '**/.playwright-mcp/**',
         '**/projects/**',
+        '**/out/**',
         '**/output/**',
+        '**/previews/**',
+        '**/Blender_Model/**',
+        '**/video_training/**',
+        '**/bgmusic/**',
+        '**/tts_pipeline/**',
         '**/public/audio/**',
         '**/public/pptx-media/**',
         '**/public/reference-images/**',
@@ -60,6 +73,10 @@ export default defineConfig({
         changeOrigin: true,
       },
       '/imported': {
+        target: 'http://127.0.0.1:3001',
+        changeOrigin: true,
+      },
+      '/characters': {
         target: 'http://127.0.0.1:3001',
         changeOrigin: true,
       },

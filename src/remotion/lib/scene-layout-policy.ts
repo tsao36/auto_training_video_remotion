@@ -1,8 +1,8 @@
 export const COMPOSITION_WIDTH = 1920;
 export const COMPOSITION_HEIGHT = 1080;
-export const CAPTION_BAND_HEIGHT = 152;
-export const SCENE_STAGE_SCALE = 0.855;
-export const SCENE_STAGE_LEFT = 139;
+export const CAPTION_BAND_HEIGHT = 272;
+export const SCENE_STAGE_SCALE = 0.744;
+export const SCENE_STAGE_LEFT = 246;
 export const SCENE_STAGE_TOP = 4;
 export const SCENE_STAGE_WIDTH = COMPOSITION_WIDTH;
 export const SCENE_STAGE_HEIGHT = COMPOSITION_HEIGHT;

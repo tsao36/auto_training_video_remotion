@@ -456,39 +456,59 @@ class BlueMagpieHandler(BaseHTTPRequestHandler):
             safe_vid = "".join(ch for ch in voice if ch.isalnum() or ch in ("-", "_"))
             pt_path = VOICE_STORE_DIR / f"{safe_vid}.pt" if safe_vid else None
             wav_path = VOICE_STORE_DIR / f"{safe_vid}.wav" if safe_vid else None
+            voice_mode = str(body.get("voice_mode") or "auto").strip().lower()
+            explicit_prompt_wav = str(body.get("prompt_wav_path") or "").strip()
+            explicit_prompt_text = str(body.get("prompt_text") or "").strip()
 
-            # For custom cloned voices (unseen speakers), prefer reference_wav_path
-            # (zero-shot AudioVAE acoustic tokens) over speaker_centroid (.pt),
-            # because a single 192-d centroid drifts across scenes for unseen voices.
-            if wav_path and wav_path.exists():
-                kwargs["reference_wav_path"] = str(wav_path)
-            elif isinstance(body.get("reference_audio"), str) and body["reference_audio"]:
-                raw_bytes = base64.b64decode(body["reference_audio"])
-                fmt = str(body.get("reference_audio_format") or "wav")
-                with tempfile.NamedTemporaryFile(suffix=".wav", delete=False) as tf:
-                    tmp_ref = Path(tf.name)
-                _convert_to_wav(raw_bytes, fmt, tmp_ref)
-                kwargs["reference_wav_path"] = str(tmp_ref)
-            elif pt_path and pt_path.exists():
+            if voice_mode == "prompt" and explicit_prompt_wav and Path(explicit_prompt_wav).exists() and explicit_prompt_text:
+                kwargs["prompt_wav_path"] = explicit_prompt_wav
+                kwargs["prompt_text"] = explicit_prompt_text
+                if pt_path and pt_path.exists():
+                    kwargs["speaker_centroid"] = torch.load(str(pt_path), map_location="cpu", weights_only=True)
+                if body.get("include_reference_wav", True) and wav_path and wav_path.exists():
+                    kwargs["reference_wav_path"] = str(wav_path)
+            elif voice_mode == "centroid" and pt_path and pt_path.exists():
                 kwargs["speaker_centroid"] = torch.load(str(pt_path), map_location="cpu", weights_only=True)
-            elif _BUNDLED_CENTROIDS and voice in _BUNDLED_CENTROIDS:
-                kwargs["speaker_centroid"] = _BUNDLED_CENTROIDS[voice]
-            elif _BUNDLED_CENTROIDS and "hung_yi_lee" in _BUNDLED_CENTROIDS:
-                kwargs["speaker_centroid"] = _BUNDLED_CENTROIDS["hung_yi_lee"]
+            elif voice_mode == "reference_wav" and wav_path and wav_path.exists():
+                kwargs["reference_wav_path"] = str(wav_path)
+            else:
+                # Default ("auto" / "both"): supply BOTH speaker_centroid (.pt) AND
+                # reference_wav_path (.wav) when available so BlueMagpie locks both
+                # the [spk] identity slot and the acoustic reference prefix.
+                if pt_path and pt_path.exists():
+                    kwargs["speaker_centroid"] = torch.load(str(pt_path), map_location="cpu", weights_only=True)
+                if wav_path and wav_path.exists():
+                    kwargs["reference_wav_path"] = str(wav_path)
+                elif isinstance(body.get("reference_audio"), str) and body["reference_audio"]:
+                    raw_bytes = base64.b64decode(body["reference_audio"])
+                    fmt = str(body.get("reference_audio_format") or "wav")
+                    with tempfile.NamedTemporaryFile(suffix=".wav", delete=False) as tf:
+                        tmp_ref = Path(tf.name)
+                    _convert_to_wav(raw_bytes, fmt, tmp_ref)
+                    kwargs["reference_wav_path"] = str(tmp_ref)
+                elif "speaker_centroid" not in kwargs:
+                    if _BUNDLED_CENTROIDS and voice in _BUNDLED_CENTROIDS:
+                        kwargs["speaker_centroid"] = _BUNDLED_CENTROIDS[voice]
+                    elif _BUNDLED_CENTROIDS and "hung_yi_lee" in _BUNDLED_CENTROIDS:
+                        kwargs["speaker_centroid"] = _BUNDLED_CENTROIDS["hung_yi_lee"]
 
             sentences = _split_narration_sentences(text)
             import numpy as np
 
             with _MODEL_LOCK:
                 generated_parts = []
-                seed = _voice_seed(voice)
+                seed = int(body.get("seed")) if body.get("seed") is not None else _voice_seed(voice)
                 for index, sentence in enumerate(sentences):
                     _set_status(
                         "generating",
                         f"正在執行 BlueMagpie 語音推論 ({index + 1}/{len(sentences)} 句 · {_DEVICE.upper()})...",
                     )
                     torch.manual_seed(seed)
-                    np.random.seed(seed)
+                    if torch.cuda.is_available():
+                        torch.cuda.manual_seed_all(seed)
+                    if hasattr(torch, "xpu") and torch.xpu.is_available():
+                        torch.xpu.manual_seed_all(seed)
+                    np.random.seed(seed % (2**32))
                     part_kwargs = {**kwargs, "target_text": sentence}
                     generated_parts.append(model.generate(**part_kwargs).squeeze().cpu().numpy())
 

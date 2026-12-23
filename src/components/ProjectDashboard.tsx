@@ -1,11 +1,17 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { Suspense, lazy, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  ArrowDown,
+  ArrowUp,
+  CheckCircle2,
+  ChevronDown,
   Clock,
   Edit3,
   Film,
   FolderOpen,
   Layers,
   Loader2,
+  Mic,
+  Palette,
   Play,
   RefreshCw,
   Search,
@@ -14,17 +20,33 @@ import {
   Trash2,
   Tv,
   Upload,
+  UserRound,
 } from 'lucide-react';
-import { CONTENT_LANGUAGES, DEFAULT_CONTENT_LANGUAGE, DOMAIN_META, SavedProjectSummary, type ContentLanguage } from '../types/training';
+import { CONTENT_LANGUAGES, DEFAULT_CONTENT_LANGUAGE, DOMAIN_META, SavedProjectSummary, type ContentLanguage, type VideoThemeId } from '../types/training';
+import { getVideoTheme, isVideoThemeId, VIDEO_THEMES } from '../utils/videoThemes';
 import { formatDuration } from '../utils/planGenerator';
-import { SettingsPanel } from './SettingsPanel';
-import { RemotionPlayground } from './RemotionPlayground';
-import {CHAT_MODEL_IDS} from '../utils/llmModelCatalog';
-import type {StageEvent,StageModels} from '../utils/illustratedStages';
-import {SceneCreationPreview} from './SceneCreationPreview';
+import { CHAT_MODEL_IDS } from '../utils/llmModelCatalog';
+import type { StageEvent, StageModels } from '../utils/illustratedStages';
+
+const SettingsPanel = lazy(() => import('./SettingsPanel').then((m) => ({ default: m.SettingsPanel })));
+const RemotionPlayground = lazy(() => import('./RemotionPlayground').then((m) => ({ default: m.RemotionPlayground })));
+const ReferenceVideoPromptBuilder = lazy(() =>
+  import('./ReferenceVideoPromptBuilder').then((m) => ({ default: m.ReferenceVideoPromptBuilder }))
+);
+const SceneCreationPreview = lazy(() =>
+  import('./SceneCreationPreview').then((m) => ({ default: m.SceneCreationPreview }))
+);
+const CharacterStudio = lazy(() => import('./CharacterStudio').then((m) => ({ default: m.CharacterStudio })));
+
+const TabLoadingFallback: React.FC = () => (
+  <div className="flex items-center justify-center py-16 text-xs text-slate-400 gap-2">
+    <Loader2 className="w-4 h-4 animate-spin text-cyan-400" />
+    <span>載入模組中…</span>
+  </div>
+);
 
 const creationKey='illustrated-creation-v1';
-type CreationDraft={topic:string;audience:string;seconds:number;language:ContentLanguage;models:StageModels;events:StageEvent[]};
+type CreationDraft={topic:string;audience:string;seconds:number;language:ContentLanguage;videoTheme?:VideoThemeId;models:StageModels;events:StageEvent[]};
 function loadCreation():CreationDraft|undefined {
   try{const saved=JSON.parse(sessionStorage.getItem(creationKey)??'null');return Array.isArray(saved?.events)&&saved.events.some((event:StageEvent)=>event?.scriptPreview?.scenes?.length)?saved:undefined;}catch{return;}
 }
@@ -36,11 +58,20 @@ interface ProjectDashboardProps {
   onOpenProject: (projectId: string) => Promise<void>;
   onOpenPlayer: (projectId?: string) => void;
   onDeleteProject: (projectId: string) => Promise<void>;
-  onIllustrate: (topic:string, seconds:number, audience:string, language:ContentLanguage, models:StageModels, report:(event:StageEvent)=>void,history:StageEvent[],sceneNumber?:number) => Promise<void>;
+  onIllustrate: (topic:string, seconds:number, audience:string, language:ContentLanguage, models:StageModels, videoTheme:VideoThemeId, report:(event:StageEvent)=>void,history:StageEvent[],sceneNumber?:number,correction?:string) => Promise<void>;
   onImportPackage: (file: File) => Promise<void>;
 }
 
 type FilterMode = 'all' | 'rendered' | 'draft';
+type SortField = 'updatedAt' | 'title' | 'sceneCount' | 'totalDurationSeconds';
+type SortDirection = 'asc' | 'desc';
+
+const SORT_OPTIONS: { key: SortField; label: string }[] = [
+  { key: 'updatedAt', label: '最近更新' },
+  { key: 'title', label: '專案名稱' },
+  { key: 'sceneCount', label: '場景數量' },
+  { key: 'totalDurationSeconds', label: '影片長度' },
+];
 
 const FILTERS: { key: FilterMode; label: string }[] = [
   { key: 'all', label: '全部' },
@@ -76,34 +107,75 @@ export const ProjectDashboard: React.FC<ProjectDashboardProps> = ({
   const [audience,setAudience]=useState(restored?.audience??'');
   const [seconds,setSeconds]=useState(restored?.seconds??300);
   const [language,setLanguage]=useState<ContentLanguage>(restored?.language??DEFAULT_CONTENT_LANGUAGE);
+  const [videoTheme,setVideoTheme]=useState<VideoThemeId>(isVideoThemeId(restored?.videoTheme)?restored.videoTheme:'amber-explainer');
+  const [showStyles,setShowStyles]=useState(false);
   const [drawing,setDrawing]=useState(false);
   const [drawError,setDrawError]=useState('');
   const [models,setModels]=useState<StageModels>(restored?.models??{});
   const [events,setEvents]=useState<StageEvent[]>(restored?.events??[]);
   const [storageIssue,setStorageIssue]=useState(false);
+  const [creationStartedAt,setCreationStartedAt]=useState<number|null>(null);
+  const [creationElapsedSec,setCreationElapsedSec]=useState(0);
+  const [creationCompleted,setCreationCompleted]=useState(false);
   const resumable=events.some(event=>event.scriptPreview);
-  async function startCreation(sceneNumber?:number){
+  useEffect(() => {
+    if (!drawing || creationStartedAt === null) return;
+    const updateElapsed = () => setCreationElapsedSec(Math.max(0, Math.floor((Date.now() - creationStartedAt) / 1000)));
+    updateElapsed();
+    const timer = window.setInterval(updateElapsed, 1000);
+    return () => window.clearInterval(timer);
+  }, [drawing, creationStartedAt]);
+
+  const draftSceneCount = events.find((event) => event.scriptPreview)?.scriptPreview?.scenes.length || 0;
+  const passedSceneCount = useMemo(() => {
+    const passed = new Set<number>();
+    events.forEach((event) => {
+      if (event.state === 'passed' && event.sceneNumbers?.length === 1) passed.add(event.sceneNumbers[0]);
+    });
+    return passed.size;
+  }, [events]);
+  const creationProgress = creationCompleted
+    ? 100
+    : draftSceneCount > 0
+      ? 15 + Math.round((passedSceneCount / draftSceneCount) * 85)
+      : drawing ? 5 : 0;
+
+  const formatElapsed = (seconds: number) => {
+    const hours = Math.floor(seconds / 3600);
+    const minutes = Math.floor((seconds % 3600) / 60);
+    const secs = seconds % 60;
+    return hours > 0
+      ? `${hours}:${String(minutes).padStart(2, '0')}:${String(secs).padStart(2, '0')}`
+      : `${String(minutes).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
+  };
+
+  async function startCreation(sceneNumber?:number, correction?:string){
     if(drawing||topic.trim().length<2)return;
     const history=resumable?events:[];
     let current=history;
-    setEvents(history);setDrawing(true);setDrawError('');
+    setEvents(history);setDrawing(true);setDrawError('');setCreationCompleted(false);setCreationStartedAt(Date.now());setCreationElapsedSec(0);
     try{
-      await onIllustrate(topic.trim(),seconds,audience.trim(),language,models,event=>{
+      await onIllustrate(topic.trim(),seconds,audience.trim(),language,models,videoTheme,event=>{
         current=[...current,event];setEvents(current);
-        try{sessionStorage.setItem(creationKey,JSON.stringify({topic,audience,seconds,language,models,events:current}));setStorageIssue(false);}catch{setStorageIssue(true);}
-      },history,sceneNumber);
-      if(sceneNumber===undefined)sessionStorage.removeItem(creationKey);
+        try{sessionStorage.setItem(creationKey,JSON.stringify({topic,audience,seconds,language,videoTheme,models,events:current}));setStorageIssue(false);}catch{setStorageIssue(true);}
+      },history,sceneNumber,correction);
+      if(sceneNumber===undefined) {
+        sessionStorage.removeItem(creationKey);
+        setCreationCompleted(true);
+      }
     }catch(error){setDrawError(error instanceof Error?error.message:'分鏡生成失敗');}finally{setDrawing(false);}
   }
   const [filter, setFilter] = useState<FilterMode>('all');
   const [openingId, setOpeningId] = useState<string | null>(null);
   const [importing, setImporting] = useState(false);
   const importFileRef = useRef<HTMLInputElement>(null);
-  const [tab, setTab] = useState<'projects' | 'playground' | 'settings'>('projects');
+  const [tab, setTab] = useState<'projects' | 'reference-prompt' | 'characters' | 'voices' | 'playground' | 'settings'>('projects');
+  const [sortField, setSortField] = useState<SortField>('updatedAt');
+  const [sortDirection, setSortDirection] = useState<SortDirection>('desc');
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
-    return projects.filter((p) => {
+    const matches = projects.filter((p) => {
       const rendered = p.renders.length > 0;
       if (filter === 'rendered' && !rendered) return false;
       if (filter === 'draft' && rendered) return false;
@@ -114,7 +186,19 @@ export const ProjectDashboard: React.FC<ProjectDashboardProps> = ({
         (DOMAIN_META[p.domain]?.shortLabel.toLowerCase().includes(q) ?? false)
       );
     });
-  }, [projects, query, filter]);
+
+    return [...matches].sort((a, b) => {
+      let comparison = 0;
+      if (sortField === 'title') {
+        comparison = a.title.localeCompare(b.title, 'zh-TW', { numeric: true, sensitivity: 'base' });
+      } else if (sortField === 'updatedAt') {
+        comparison = new Date(a.updatedAt).getTime() - new Date(b.updatedAt).getTime();
+      } else {
+        comparison = a[sortField] - b[sortField];
+      }
+      return sortDirection === 'asc' ? comparison : -comparison;
+    });
+  }, [projects, query, filter, sortField, sortDirection]);
 
   const handleOpen = async (id: string) => {
     setOpeningId(id);
@@ -132,7 +216,7 @@ export const ProjectDashboard: React.FC<ProjectDashboardProps> = ({
 
   return (
     <div className="h-screen w-screen flex flex-col bg-[#0E0D0C] text-slate-100 overflow-hidden">
-      <header className="h-14 shrink-0 border-b border-slate-800/90 bg-[#151310] px-6 flex items-center justify-between gap-4">
+      <header className="min-h-14 shrink-0 border-b border-slate-800/90 bg-[#151310] px-4 py-2 flex flex-wrap items-center justify-between gap-3 sm:px-6 sm:py-0">
         <div className="flex items-center gap-3 min-w-0">
           <div className="w-8 h-8 rounded-lg bg-gradient-to-br from-cyan-400 to-blue-600 flex items-center justify-center shadow-lg shadow-cyan-500/20">
             <Film className="w-4 h-4 text-slate-950" />
@@ -142,7 +226,7 @@ export const ProjectDashboard: React.FC<ProjectDashboardProps> = ({
             <div className="text-[11px] text-slate-400">專案總覽</div>
           </div>
         </div>
-        <div className="flex items-center gap-2.5 shrink-0">
+        <div className="flex min-w-0 flex-wrap items-center gap-2.5 sm:shrink-0">
           <button
             type="button"
             onClick={() => onOpenPlayer()}
@@ -190,19 +274,52 @@ export const ProjectDashboard: React.FC<ProjectDashboardProps> = ({
             <label className="grid gap-2 text-xs text-slate-300">片長<select disabled={drawing} value={seconds} onChange={event=>setSeconds(Number(event.target.value))} className="rounded border border-slate-600 bg-slate-900 px-3 py-2 text-sm"><option value={30}>30 秒</option><option value={60}>1 分鐘</option><option value={300}>5 分鐘</option><option value={600}>10 分鐘</option></select></label>
             <label className="grid gap-2 text-xs text-slate-300">目標觀眾（選填）<input value={audience} onChange={event=>setAudience(event.target.value)} maxLength={120} disabled={drawing} placeholder="由主題推定" className="rounded border border-slate-600 bg-slate-900 px-3 py-2 text-sm text-white"/></label>
             <label className="grid min-w-48 gap-2 text-xs text-slate-300">腳本語言與地區用語<select id="creation-language" aria-describedby="creation-language-help" value={language} onChange={event=>setLanguage(event.target.value as ContentLanguage)} disabled={drawing} className="rounded border border-slate-600 bg-slate-900 px-3 py-2 text-sm text-white">{CONTENT_LANGUAGES.map(option=><option key={option.value} value={option.value}>{option.label}</option>)}</select><span id="creation-language-help" className="max-w-64 leading-relaxed text-slate-400">{language==='zh-TW'?'台灣用語，例如「衍生」，不使用中國大陸用語「派生」。':language==='zh-CN'?'中國大陸用語，例如「派生」，不混用台灣用語「衍生」。':'腳本會以所選語言生成。'}</span></label>
+            <div className="relative grid gap-2 text-xs text-slate-300">
+              <span>藝術風格</span>
+              <button type="button" aria-expanded={showStyles} aria-controls="creation-art-styles" onClick={()=>setShowStyles(!showStyles)} className="flex min-w-48 items-center gap-2 rounded border border-slate-600 bg-slate-900 px-3 py-2 text-left text-sm text-white hover:border-cyan-400 focus-visible:outline focus-visible:outline-2 focus-visible:outline-cyan-400"><Palette size={16} className="text-cyan-300"/><span className="flex-1">{getVideoTheme(videoTheme).name}</span><ChevronDown size={16} aria-hidden="true"/></button>
+              {showStyles&&<div id="creation-art-styles" className="absolute left-0 top-full z-30 mt-1 max-h-80 w-80 max-w-[calc(100vw-3rem)] overflow-y-auto rounded border border-slate-600 bg-slate-950 p-2 shadow-xl">
+                {VIDEO_THEMES.map(theme=><button type="button" key={theme.id} aria-pressed={videoTheme===theme.id} onClick={()=>{setVideoTheme(theme.id);setShowStyles(false);}} className={`flex w-full items-center gap-3 rounded px-2 py-2 text-left hover:bg-slate-800 focus-visible:outline focus-visible:outline-2 focus-visible:outline-cyan-400 ${videoTheme===theme.id?'bg-slate-800':''}`}><span className="flex shrink-0 gap-1" aria-hidden="true">{theme.previewColors.map(color=><span key={color} className="h-4 w-4 rounded-full border border-white/30" style={{backgroundColor:color}} />)}</span><span className="min-w-0"><span className="block font-semibold text-slate-100">{theme.name}</span><span className="block text-xs leading-4 text-slate-400">{theme.description}</span></span></button>)}
+                <a href="https://github.com/lemomo-ai/lemo-opuscar#licence" target="_blank" rel="noreferrer" className="mt-2 block border-t border-slate-700 px-2 pt-2 text-xs text-cyan-300 underline">Lemo-Opuscar 啟發式風格與授權（非原作重製）</a>
+              </div>}
+            </div>
             </fieldset><button disabled={drawing||topic.trim().length<2} className="flex items-center gap-2 rounded bg-cyan-400 px-4 py-2 text-sm font-bold text-slate-950 disabled:opacity-50">{drawing?<Loader2 size={16} className="animate-spin"/>:<Film size={16}/>} {drawing?'生成中…':resumable?'續作未完成分鏡':'生成教學分鏡'}</button>
             {resumable&&!drawing&&<button type="button" className="text-sm underline" onClick={()=>{if(window.confirm('清除這次腳本與分鏡進度？')){sessionStorage.removeItem(creationKey);setEvents([]);setDrawError('');setStorageIssue(false);}}}>重新開始</button>}
             {storageIssue&&<p role="alert">分頁儲存空間不可用，進度只保留在目前畫面，請勿重新整理。</p>}
             {drawError&&<p role="alert" className="w-full text-sm text-red-300">{drawError}</p>}
+            {(drawing || creationStartedAt !== null) && (
+              <div className="w-full rounded-lg border border-slate-700 bg-slate-950/70 px-4 py-3" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={creationProgress} aria-label="專案建立進度">
+                <div className="mb-2 flex items-center justify-between gap-4 text-xs">
+                  <div className="flex items-center gap-2 font-semibold text-cyan-300">
+                    {drawing ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <CheckCircle2 className="h-3.5 w-3.5 text-emerald-400" />}
+                    <span>{drawing ? '專案建立中' : '專案建立完成'}</span>
+                    {draftSceneCount > 0 && <span className="font-normal text-slate-400">· {passedSceneCount}/{draftSceneCount} 幕已完成</span>}
+                  </div>
+                  <div className="flex items-center gap-3 tabular-nums">
+                    <span className="flex items-center gap-1.5 text-slate-300"><Clock className="h-3.5 w-3.5 text-slate-500" />已耗時 {formatElapsed(creationElapsedSec)}</span>
+                    <span className="min-w-10 text-right font-bold text-cyan-400">{creationProgress}%</span>
+                  </div>
+                </div>
+                <div className="h-2 overflow-hidden rounded-full bg-slate-800">
+                  <div className="h-full rounded-full bg-gradient-to-r from-cyan-400 to-blue-500 transition-[width] duration-500" style={{ width: `${creationProgress}%` }} />
+                </div>
+              </div>
+            )}
             <ol aria-label="影片製作階段" className="grid w-full gap-4 border-y border-slate-700 py-4 sm:grid-cols-2 xl:grid-cols-4">
               {(['script','boards'] as const).map((stage,index)=>{const latest=events.filter(event=>event.stage===stage).at(-1);return <li key={stage}><label className="grid gap-2 text-sm font-semibold">{index+1}. {stage==='script'?'腳本規劃':'插畫分鏡'}<select aria-label={stage==='script'?'腳本模型':'分鏡模型'} disabled={drawing} value={models[stage]??''} onChange={event=>setModels({...models,[stage]:event.target.value})} className="min-w-0 rounded border border-slate-600 bg-slate-900 p-2"><option value="">自動選擇模型</option>{CHAT_MODEL_IDS.map(model=><option key={model}>{model}</option>)}</select></label><p className="mt-1 text-xs text-slate-300">{latest?.detail??(drawing&&stage==='script'?'等待模型回應':'尚未開始')}</p></li>;})}
               <li className="text-sm font-semibold">3. 全幕審閱<p className="mt-2 text-xs font-normal text-slate-300">人工核准</p></li><li className="text-sm font-semibold">4. 輸出影片<p className="mt-2 text-xs font-normal text-slate-300">Remotion · 待核准後啟動</p></li>
             </ol>
-            <SceneCreationPreview events={events} running={drawing} onRedraw={number=>void startCreation(number)} onResume={()=>void startCreation()}/>
+            {(events.length > 0 || drawing) && (
+              <Suspense fallback={<TabLoadingFallback />}>
+                <SceneCreationPreview events={events} running={drawing} onRedraw={(number,correction)=>void startCreation(number,correction)} onResume={()=>void startCreation()}/>
+              </Suspense>
+            )}
           </form>}
-          <div role="tablist" aria-label="總覽分頁" className="flex items-center gap-1 border-b border-slate-800">
+          <div role="tablist" aria-label="總覽分頁" className="flex items-center gap-1 overflow-x-auto border-b border-slate-800">
             {([
               { key: 'projects', label: '專案', icon: <FolderOpen className="w-3.5 h-3.5" /> },
+              { key: 'reference-prompt', label: '參考影片 Prompt', icon: <Film className="w-3.5 h-3.5" /> },
+              { key: 'characters', label: '角色工作室', icon: <UserRound className="w-3.5 h-3.5" /> },
+              { key: 'voices', label: 'TTS 聲線工作室', icon: <Mic className="w-3.5 h-3.5" /> },
               { key: 'playground', label: 'Remotion Playground', icon: <Sparkles className="w-3.5 h-3.5" /> },
               { key: 'settings', label: '設定', icon: <Settings className="w-3.5 h-3.5" /> },
             ] as const).map((t) => (
@@ -212,7 +329,7 @@ export const ProjectDashboard: React.FC<ProjectDashboardProps> = ({
                 role="tab"
                 aria-selected={tab === t.key}
                 onClick={() => setTab(t.key)}
-                className={`px-3.5 py-2 -mb-px text-xs font-semibold flex items-center gap-1.5 border-b-2 transition ${
+                className={`px-3.5 py-2 -mb-px shrink-0 whitespace-nowrap text-xs font-semibold flex items-center gap-1.5 border-b-2 transition ${
                   tab === t.key
                     ? 'border-cyan-400 text-cyan-300'
                     : 'border-transparent text-slate-400 hover:text-slate-200'
@@ -225,9 +342,25 @@ export const ProjectDashboard: React.FC<ProjectDashboardProps> = ({
           </div>
 
           {tab === 'settings' ? (
-            <SettingsPanel />
+            <Suspense fallback={<TabLoadingFallback />}>
+              <SettingsPanel />
+            </Suspense>
+          ) : tab === 'reference-prompt' ? (
+            <Suspense fallback={<TabLoadingFallback />}>
+              <ReferenceVideoPromptBuilder />
+            </Suspense>
+          ) : tab === 'voices' ? (
+            <Suspense fallback={<TabLoadingFallback />}>
+              <SettingsPanel mode="voices" />
+            </Suspense>
+          ) : tab === 'characters' ? (
+            <Suspense fallback={<TabLoadingFallback />}>
+              <CharacterStudio />
+            </Suspense>
           ) : tab === 'playground' ? (
-            <RemotionPlayground />
+            <Suspense fallback={<TabLoadingFallback />}>
+              <RemotionPlayground />
+            </Suspense>
           ) : (
           <>
           <section aria-labelledby="dash-projects">
@@ -263,6 +396,25 @@ export const ProjectDashboard: React.FC<ProjectDashboardProps> = ({
                   />
                 </div>
                 <div className="flex items-center gap-1.5 text-[11px]">
+                  <select
+                    value={sortField}
+                    onChange={(event) => setSortField(event.target.value as SortField)}
+                    aria-label="專案排列欄位"
+                    className="rounded-md border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-[11px] font-semibold text-slate-300 outline-none focus:border-cyan-400"
+                  >
+                    {SORT_OPTIONS.map((option) => (
+                      <option key={option.key} value={option.key}>{option.label}</option>
+                    ))}
+                  </select>
+                  <button
+                    type="button"
+                    onClick={() => setSortDirection((current) => current === 'asc' ? 'desc' : 'asc')}
+                    aria-label={sortDirection === 'asc' ? '切換為降序' : '切換為升序'}
+                    title={sortDirection === 'asc' ? '升序，點擊切換為降序' : '降序，點擊切換為升序'}
+                    className="grid h-8 w-8 place-items-center rounded-md border border-slate-700 bg-slate-900 text-slate-300 transition hover:border-cyan-500/60 hover:text-cyan-300"
+                  >
+                    {sortDirection === 'asc' ? <ArrowUp className="h-3.5 w-3.5" /> : <ArrowDown className="h-3.5 w-3.5" />}
+                  </button>
                   {FILTERS.map((f) => (
                     <button
                       key={f.key}

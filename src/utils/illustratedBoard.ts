@@ -6,10 +6,12 @@ export interface IllustratedProp {
   studioAsset?: IllustratedStudioAsset;
 }
 export interface IllustratedStudioAsset {
-  id: string; name: string; category: 'character'|'item'|'other'|'background';
+  id: string; name: string; englishName?: string; scriptMention?: string; category: 'character'|'item'|'other'|'background';
   style: 'vector'|'3d'|'uploaded'; pose: 'standing'|'presenting'|'inspecting';
   skin: string; hair: string; shirt: string; accent: string;
+  artStyle?: 'editorial-vector'|'technical-3d'|'flat-isometric'|'clay-render'|'blueprint';
   imageUrl?: string; modelUrl?: string;
+  sketchfabUid?: string; sourceName?: string; license?: string; licenseUrl?: string; sketchfabUrl?: string;
 }
 export interface IllustratedBoard {
   graphic?: {kind:'list';items:string[]} | {kind:'counter';label:string;unit:string;from:number;to:number};
@@ -247,7 +249,10 @@ export function parseIllustratedBoard(value: unknown): IllustratedBoard {
         if(!url.startsWith('/characters/'))throw Error(`${field}.studioAsset.${key}：僅允許 Character Studio 上傳資產路徑`);
         return url;
       };
-      studioAsset={id:text(asset.id,100,`${field}.studioAsset.id`),name:text(asset.name,80,`${field}.studioAsset.name`),category:asset.category as IllustratedStudioAsset['category'],style:asset.style as IllustratedStudioAsset['style'],pose:asset.pose as IllustratedStudioAsset['pose'],skin:color(asset.skin,`${field}.studioAsset.skin`),hair:color(asset.hair,`${field}.studioAsset.hair`),shirt:color(asset.shirt,`${field}.studioAsset.shirt`),accent:color(asset.accent,`${field}.studioAsset.accent`),imageUrl:localAssetUrl(asset.imageUrl,'imageUrl'),modelUrl:localAssetUrl(asset.modelUrl,'modelUrl')};
+      const artStyle = asset.artStyle === undefined || ['editorial-vector','technical-3d','flat-isometric','clay-render','blueprint'].includes(String(asset.artStyle))
+        ? asset.artStyle as IllustratedStudioAsset['artStyle']
+        : undefined;
+      studioAsset={id:text(asset.id,100,`${field}.studioAsset.id`),name:text(asset.name,80,`${field}.studioAsset.name`),englishName:asset.englishName==null?undefined:text(asset.englishName,120,`${field}.studioAsset.englishName`),scriptMention:asset.scriptMention==null?undefined:text(asset.scriptMention,600,`${field}.studioAsset.scriptMention`),category:asset.category as IllustratedStudioAsset['category'],style:asset.style as IllustratedStudioAsset['style'],pose:asset.pose as IllustratedStudioAsset['pose'],skin:color(asset.skin,`${field}.studioAsset.skin`),hair:color(asset.hair,`${field}.studioAsset.hair`),shirt:color(asset.shirt,`${field}.studioAsset.shirt`),accent:color(asset.accent,`${field}.studioAsset.accent`),artStyle,imageUrl:localAssetUrl(asset.imageUrl,'imageUrl'),modelUrl:localAssetUrl(asset.modelUrl,'modelUrl'),sketchfabUid:asset.sketchfabUid==null?undefined:text(asset.sketchfabUid,64,`${field}.studioAsset.sketchfabUid`),sourceName:asset.sourceName==null?undefined:text(asset.sourceName,120,`${field}.studioAsset.sourceName`),license:asset.license==null?undefined:text(asset.license,120,`${field}.studioAsset.license`),licenseUrl:asset.licenseUrl==null?undefined:text(asset.licenseUrl,512,`${field}.studioAsset.licenseUrl`),sketchfabUrl:asset.sketchfabUrl==null?undefined:text(asset.sketchfabUrl,512,`${field}.studioAsset.sketchfabUrl`)};
     }
     return {kind,label:text(prop.label,18,`${field}.label`),color:fillColor,from:point(prop.from),to:point(prop.to),paths:paths.map(shapePath(`${field}.paths`)),endPaths:Array.isArray(prop.endPaths)?prop.endPaths.map(shapePath(`${field}.endPaths`)):undefined,objectId:rawObjectId,studioAsset};
   })};

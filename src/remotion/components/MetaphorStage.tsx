@@ -1,3 +1,4 @@
+import { EverydayTableau, everydayTableauKind } from './EverydayTableau';
 import React from 'react';
 import { interpolate, spring, useCurrentFrame, useVideoConfig } from 'remotion';
 import type {
@@ -1058,6 +1059,8 @@ export const SvgMotionComposer: React.FC<{
   const beatSprings = [s0, s1, s2] as const;
 
   const stageW = spec.stageWidth || DEFAULT_SVG_STAGE_WIDTH;
+  const tableau = everydayTableauKind(spec.objects);
+  if (tableau) return <EverydayTableau kind={tableau} progress={frame / Math.max(1, sceneTotalFrames - 1)} />;
   const stageH = spec.stageHeight || DEFAULT_SVG_STAGE_HEIGHT;
   const objectById = new Map<string, SvgMotionObject>(spec.objects.map((o) => [o.id, o]));
 

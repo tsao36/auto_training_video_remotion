@@ -1,28 +1,34 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Box, Check, Copy, Download, ImagePlus, Monitor, Plus, Search, Trash2, Upload, UserRound, Users } from 'lucide-react';
+import { Box, Check, Copy, Download, ImagePlus, Monitor, Plus, Search, Sparkles, Trash2, Upload, UserRound, Users } from 'lucide-react';
+import { IMAGE_GENERATION_MODELS, type ImageGenerationModel } from '../utils/imageGeneration';
+import { DEFAULT_GNAI_CONFIG, loadStoredGnaiImageApiKey } from '../utils/llmConfigStorage';
+import { inferAssetEnglishName } from '../utils/assetEnglishNames';
+import { ModelPreviewCanvas } from './ModelPreviewCanvas';
+import { ModlyImageToAssetPanel } from './ModlyImageToAssetPanel';
+import {
+  ASSET_ART_STYLES,
+  LIBRARY_UPDATED_EVENT,
+  addCharacterStudioAsset,
+  getCharacterStudioLibrary,
+  getDefaultAssetArtStyle,
+  loadCharacters,
+  persistCharacterLibrary,
+  removeCharacterStudioAsset,
+  type AssetArtStyle,
+  type CharacterPose,
+  type CharacterRecord,
+  type CharacterStyle,
+  type StudioCategory,
+} from '../utils/characterStudioLibrary';
 
-export type CharacterStyle = 'vector' | '3d' | 'uploaded';
-export type CharacterPose = 'standing' | 'presenting' | 'inspecting';
-export type StudioCategory = 'character' | 'background' | 'item' | 'other';
-
-export interface CharacterRecord {
-  id: string;
-  name: string;
-  role: string;
-  style: CharacterStyle;
-  pose: CharacterPose;
-  skin: string;
-  hair: string;
-  shirt: string;
-  accent: string;
-  modelUrl?: string;
-  imageUrl?: string;
-  builtIn?: boolean;
-  sketchfabUid?: string;
-  sourceName?: string;
-  license?: string;
-  category?: StudioCategory;
-}
+export {
+  ASSET_ART_STYLES,
+  addCharacterStudioAsset,
+  getCharacterStudioLibrary,
+  getDefaultAssetArtStyle,
+  removeCharacterStudioAsset,
+};
+export type { AssetArtStyle, CharacterPose, CharacterRecord, CharacterStyle, StudioCategory };
 
 interface SketchfabResult {
   uid: string;
@@ -36,90 +42,30 @@ interface SketchfabResult {
   viewerUrl?: string;
 }
 
-const STORAGE_KEY = 'remotion.character-library.v1';
-const LIBRARY_UPDATED_EVENT = 'remotion:character-library-updated';
-
-function persistCharacterLibrary(characters: CharacterRecord[]) {
-  localStorage.setItem(STORAGE_KEY, JSON.stringify(characters));
-  window.dispatchEvent(new Event(LIBRARY_UPDATED_EVENT));
+function getAssetEnglishName(asset: CharacterRecord): string {
+  return inferAssetEnglishName(asset.name, {
+    id: asset.id,
+    storedEnglishName: asset.englishName,
+    category: asset.category || 'character',
+  });
 }
-
-const BUILT_IN_CHARACTERS: CharacterRecord[] = [
-  { id: 'little-detective', name: '小偵探', category: 'character', role: '好奇的學生偵探', style: '3d', pose: 'inspecting', skin: '#E6C7A8', hair: '#5B3A29', shirt: '#A97835', accent: '#22D3EE', builtIn: true },
-  { id: 'engineer', name: '工程師', category: 'character', role: '系統與網路講師', style: 'vector', pose: 'presenting', skin: '#C98E69', hair: '#45302B', shirt: '#427D78', accent: '#38BDF8', builtIn: true },
-  { id: 'student', name: '小學生', category: 'character', role: '課堂學習者', style: 'vector', pose: 'standing', skin: '#D9A27D', hair: '#30231F', shirt: '#D97757', accent: '#FBBF24', builtIn: true },
-];
-
-const BUILT_IN_ASSETS: CharacterRecord[] = [
-  { id: 'engineering-lab-bg', name: '工程實驗室背景', category: 'background', role: '暗色科技工作室', style: 'vector', pose: 'standing', skin: '#64748B', hair: '#0F172A', shirt: '#1E293B', accent: '#22D3EE', builtIn: true },
-  { id: 'pc-laptop', name: 'PC 筆電', category: 'item', role: '筆電／PC 客戶端', style: '3d', pose: 'standing', skin: '#CBD5E1', hair: '#0F172A', shirt: '#94A3B8', accent: '#38BDF8', builtIn: true },
-  { id: 'lab-table', name: '實驗桌', category: 'item', role: '設備與筆電桌面', style: '3d', pose: 'standing', skin: '#C98E69', hair: '#45302B', shirt: '#8B6548', accent: '#F59E0B', builtIn: true },
-  { id: 'router-ap', name: 'Wi-Fi 無線基地台', category: 'item', role: 'AP／路由器／訊號源', style: '3d', pose: 'standing', skin: '#94A3B8', hair: '#0F172A', shirt: '#CBD5E1', accent: '#22D3EE', builtIn: true },
-  { id: 'desk-monitor', name: '桌上螢幕', category: 'item', role: '介面展示與桌面使用情境', style: '3d', pose: 'standing', skin: '#CBD5E1', hair: '#0F172A', shirt: '#334155', accent: '#38BDF8', builtIn: true },
-  { id: 'office-chair', name: '辦公椅', category: 'item', role: '工程師／辦公桌情境', style: '3d', pose: 'standing', skin: '#94A3B8', hair: '#0F172A', shirt: '#475569', accent: '#64748B', builtIn: true },
-  { id: 'packet-box', name: '資料封包箱', category: 'item', role: '封包、資料流與傳輸示意', style: '3d', pose: 'standing', skin: '#CBD5E1', hair: '#0F172A', shirt: '#0EA5E9', accent: '#38BDF8', builtIn: true },
-  { id: 'usb-dongle', name: 'USB 裝置', category: 'item', role: 'USB4／外接裝置／硬體介面', style: '3d', pose: 'standing', skin: '#CBD5E1', hair: '#0F172A', shirt: '#64748B', accent: '#22D3EE', builtIn: true },
-  { id: 'debug-board', name: '除錯主機板', category: 'item', role: '硬體除錯與訊號量測', style: '3d', pose: 'standing', skin: '#86EFAC', hair: '#14532D', shirt: '#166534', accent: '#34D399', builtIn: true },
-  { id: 'oscilloscope', name: '示波器', category: 'item', role: '訊號量測與波形除錯', style: '3d', pose: 'standing', skin: '#CBD5E1', hair: '#0F172A', shirt: '#334155', accent: '#FBBF24', builtIn: true },
-  { id: 'desk-lamp', name: '檯燈', category: 'item', role: '桌面照明與聚焦場景', style: '3d', pose: 'standing', skin: '#E2E8F0', hair: '#0F172A', shirt: '#F59E0B', accent: '#FBBF24', builtIn: true },
-  { id: 'notebook', name: '筆記本', category: 'item', role: '筆記、流程與除錯紀錄', style: 'vector', pose: 'standing', skin: '#E2E8F0', hair: '#0F172A', shirt: '#93C5FD', accent: '#60A5FA', builtIn: true },
-];
-
-const BUILT_IN_LIBRARY = [...BUILT_IN_CHARACTERS, ...BUILT_IN_ASSETS];
 
 const SKIN_OPTIONS = ['#E6C7A8', '#C98E69', '#D9A27D', '#9C6644', '#6F4E37'];
 const HAIR_OPTIONS = ['#45302B', '#30231F', '#5B3A29', '#7A4E32', '#1F2937', '#D4C1A5'];
 const SHIRT_OPTIONS = ['#427D78', '#517884', '#A97835', '#D97757', '#6B808D', '#82916B'];
 
-function loadCharacters(): CharacterRecord[] {
-  try {
-    const raw = JSON.parse(localStorage.getItem(STORAGE_KEY) || '[]') as CharacterRecord[];
-    const saved = (Array.isArray(raw) ? raw : []).map((item) => {
-      const legacyCategory = (item as CharacterRecord).category as string | undefined;
-      const category: StudioCategory = legacyCategory === 'laptop' || legacyCategory === 'table'
-        ? 'item'
-        : legacyCategory === 'character' || legacyCategory === 'background' || legacyCategory === 'item' || legacyCategory === 'other'
-          ? legacyCategory
-          : 'character';
-      return { ...item, category } as CharacterRecord;
-    });
-    const overrides = new Map(saved.filter((item) => item.builtIn).map((item) => [item.id, item]));
-    const builtIns = BUILT_IN_LIBRARY.map((item) => ({ ...item, ...overrides.get(item.id) }));
-    const custom = saved.filter((item) => !item.builtIn);
-    return [...builtIns, ...custom];
-  } catch {
-    return BUILT_IN_LIBRARY;
-  }
-}
-
-export function getCharacterStudioLibrary(): CharacterRecord[] {
-  return loadCharacters();
-}
-
-export function addCharacterStudioAsset(asset: CharacterRecord): CharacterRecord[] {
-  const next = [...loadCharacters().filter((item) => item.id !== asset.id), asset];
-  persistCharacterLibrary(next);
-  return next;
-}
-
-export function removeCharacterStudioAsset(assetId: string): CharacterRecord[] {
-  const remaining = loadCharacters().filter((item) => item.builtIn || item.id !== assetId);
-  persistCharacterLibrary(remaining);
-  return remaining;
-}
-
 const CATEGORY_LABELS: Record<StudioCategory,string> = {
   character: '角色', background: '背景', item: '物品', other: '其他資產',
 };
 
-export function CharacterPreview({ character, large = false }: { character: CharacterRecord; large?: boolean }) {
+export function CharacterPreview({ character, large = false, fitContainer = false }: { character: CharacterRecord; large?: boolean; fitContainer?: boolean }) {
   const size = large ? 1.18 : 0.84;
   const presenting = character.pose === 'presenting';
   const inspecting = character.pose === 'inspecting';
   return (
-    <div className="relative grid place-items-center overflow-hidden" style={{ height: large ? 310 : 150, background: `radial-gradient(circle at 50% 58%, ${character.accent}28 0, transparent 42%), #0B0A09` }}>
+    <div className={`relative grid min-h-0 min-w-0 place-items-center overflow-hidden ${fitContainer ? 'grid-cols-[minmax(0,1fr)] grid-rows-[minmax(0,1fr)]' : ''}`} style={{ height: fitContainer ? '100%' : large ? 310 : 150, background: `radial-gradient(circle at 50% 58%, ${character.accent}28 0, transparent 42%), #0B0A09` }}>
       {character.imageUrl ? (
-        <img src={character.imageUrl} alt={character.name} className="max-h-[88%] max-w-[88%] object-contain" />
+        <img src={character.imageUrl} alt={character.name} className="block h-full w-full min-h-0 min-w-0 object-contain p-4" />
       ) : character.category === 'background' ? (
         <svg viewBox="0 0 240 290" aria-label={`${character.name} 預覽`} style={{ width: '100%', height: '100%' }}>
           <rect width="240" height="290" fill="#0B1118"/><rect y="210" width="240" height="80" fill="#151F29"/><rect x="28" y="48" width="184" height="112" rx="8" fill="#10283A" stroke={character.accent} strokeOpacity=".7"/><path d="M48 132h144M66 68v72M174 68v72" stroke={character.accent} strokeOpacity=".45"/><circle cx="198" cy="28" r="8" fill={character.accent}/>
@@ -196,7 +142,11 @@ export const CharacterStudio: React.FC = () => {
   const [libraryCategory, setLibraryCategory] = useState<StudioCategory | 'all'>('all');
   const [query, setQuery] = useState('');
   const [uploading, setUploading] = useState(false);
+  const [generating, setGenerating] = useState(false);
+  const [imageModel, setImageModel] = useState<ImageGenerationModel>('gpt-image-2');
   const [message, setMessage] = useState('');
+  const [centerMode, setCenterMode] = useState<'preview' | 'image-to-asset'>('preview');
+  const [previewMode, setPreviewMode] = useState<'3d' | '2d'>('3d');
   const modelInputRef = useRef<HTMLInputElement>(null);
   const [sketchfabConfigured, setSketchfabConfigured] = useState(false);
   const [sketchfabQuery, setSketchfabQuery] = useState('character humanoid');
@@ -313,6 +263,8 @@ export const CharacterStudio: React.FC = () => {
         sketchfabUid: data.uid,
         sourceName: data.username,
         license: data.license,
+        licenseUrl: data.licenseUrl,
+        sketchfabUrl: `https://sketchfab.com/3d-models/${data.uid}`,
       });
       setMessage(`已匯入「${data.name}」`);
     } catch (error) {
@@ -326,6 +278,72 @@ export const CharacterStudio: React.FC = () => {
     if (!selected) return;
     await navigator.clipboard.writeText(selected.id);
     setMessage(`角色 ID 已複製：${selected.id}`);
+  };
+
+  const generateNewImage = async () => {
+    if (!selected || generating) return;
+    const artStyle = selected.artStyle || getDefaultAssetArtStyle(selected.category || 'character', selected.role);
+    const stylePrompt = ASSET_ART_STYLES.find((style) => style.id === artStyle)?.prompt || ASSET_ART_STYLES[0].prompt;
+    setGenerating(true);
+    setMessage('');
+    try {
+      const response = await fetch('/api/characters/generate-image', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          model: imageModel,
+          prompt: [
+            'Create one polished, production-ready isolated asset for a technical training video.',
+            `Required subject: ${selected.name}.`,
+            `English object name: ${getAssetEnglishName(selected)}.`,
+            `How this object is mentioned in the script: ${selected.scriptMention || 'No script mention supplied'}.`,
+            `Purpose and scene context: ${selected.role}.`,
+            `Asset category: ${selected.category === 'character' ? 'one complete full-body character' : 'one recognizable inanimate object or environment element'}.`,
+            `Art style: ${stylePrompt}.`,
+            'Transparent background. Center the complete subject with generous safe margin. No text, letters, labels, watermark, frame, backdrop shadow, or extra objects.',
+          ].join('\n'),
+          llmConfig: {
+            provider: 'intel-gnai',
+            baseUrl: DEFAULT_GNAI_CONFIG.baseUrl,
+            apiKey: loadStoredGnaiImageApiKey(),
+            model: DEFAULT_GNAI_CONFIG.model,
+          },
+        }),
+      });
+      const data = await response.json() as { url?: string; error?: string };
+      if (!response.ok || !data.url) throw new Error(data.error || '圖片生成失敗');
+      if (selected.builtIn) {
+        const generated: CharacterRecord = {
+          ...selected,
+          id: `generated-${crypto.randomUUID()}`,
+          name: `${selected.name} AI 素材`.slice(0, 80),
+          englishName: getAssetEnglishName(selected),
+          scriptMention: selected.scriptMention,
+          role: `${selected.role} · LLM 生成共享圖片`,
+          builtIn: false,
+          sketchfabUid: undefined,
+          sourceName: undefined,
+          license: undefined,
+          licenseUrl: undefined,
+          sketchfabUrl: undefined,
+          modelUrl: undefined,
+          imageUrl: data.url,
+          style: 'uploaded',
+          artStyle,
+        };
+        const next = addCharacterStudioAsset(generated);
+        setCharacters(next);
+        setSelectedId(generated.id);
+        setMessage(`「${generated.name}」已加入共享資產庫頂端，可供後續專案重複使用。`);
+      } else {
+        updateSelected({ imageUrl: data.url, modelUrl: undefined, style: 'uploaded', artStyle });
+        setMessage(`已為「${selected.name}」生成新圖片並儲存至共享資產庫。`);
+      }
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : '圖片生成失敗，請重試。');
+    } finally {
+      setGenerating(false);
+    }
   };
 
   if (!selected) return null;
@@ -348,27 +366,113 @@ export const CharacterStudio: React.FC = () => {
             <button key={character.id} type="button" onClick={() => setSelectedId(character.id)} className={`w-full rounded-lg border p-2 text-left transition ${character.id === selected.id ? 'border-cyan-400/70 bg-cyan-400/10' : 'border-slate-800 bg-slate-950/40 hover:border-slate-600'}`}>
               <div className="flex items-center gap-2.5">
                 <div className="grid h-12 w-12 shrink-0 place-items-center rounded-md" style={{ background: `linear-gradient(145deg, ${character.accent}35, #111827)` }}>{(character.category||'character')==='character'?<UserRound className="h-7 w-7" style={{color:character.accent}}/>:(character.category||'character')==='item'?<Box className="h-7 w-7" style={{color:character.accent}}/>:(character.category||'character')==='background'?<Monitor className="h-7 w-7" style={{color:character.accent}}/>:<ImagePlus className="h-7 w-7" style={{color:character.accent}}/>}</div>
-                <div className="min-w-0"><div className="truncate text-xs font-bold text-white">{character.name}</div><div className="mt-1 truncate text-[10px] text-slate-400">{character.role}</div><div className="mt-1 text-[9px] text-slate-500">{character.builtIn ? `內建${CATEGORY_LABELS[character.category||'character']}` : character.style === 'uploaded' ? '已上傳資產' : `自訂${CATEGORY_LABELS[character.category||'character']}`}</div></div>
+                <div className="min-w-0"><div className="truncate text-xs font-bold text-white">{character.name}</div><div className="mt-1 truncate text-[10px] text-slate-400">{character.role}</div><div className="mt-1 text-[9px] text-slate-500">{character.imageUrl ? '已生成圖片' : character.builtIn ? `內建${CATEGORY_LABELS[character.category||'character']}` : character.style === 'uploaded' ? '已上傳資產' : `自訂${CATEGORY_LABELS[character.category||'character']}`}{character.artStyle ? ` · ${ASSET_ART_STYLES.find((style) => style.id === character.artStyle)?.label}` : ''}</div></div>
               </div>
             </button>
           ))}
         </div>
       </aside>
 
-      <main className="min-w-0 p-4 border-r border-slate-800">
-        <div className="mb-3 flex items-center justify-between">
-          <div><div className="text-sm font-bold text-white">資產預覽</div><div className="mt-0.5 text-[10px] text-slate-400">{CATEGORY_LABELS[selected.category || 'character']} · {selected.style === 'vector' ? '向量外觀' : selected.style === '3d' ? '立體模型外觀' : '上傳資產預覽'}</div></div>
-          <div className="flex gap-2"><button type="button" onClick={() => void copyCharacterId()} className="rounded-md border border-slate-700 p-2 text-slate-300 hover:text-cyan-300" title="複製角色 ID"><Copy className="h-4 w-4" /></button><button type="button" onClick={duplicateSelected} className="rounded-md border border-slate-700 p-2 text-slate-300 hover:text-cyan-300" title="複製角色"><Download className="h-4 w-4" /></button></div>
+      <main className="min-w-0 p-4 border-r border-slate-800 overflow-y-auto">
+        <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-1 rounded-lg border border-slate-800 bg-slate-950/70 p-1">
+            <button
+              type="button"
+              onClick={() => setCenterMode('preview')}
+              className={`rounded-md px-3 py-1.5 text-xs font-bold transition ${
+                centerMode === 'preview'
+                  ? 'bg-cyan-400 text-slate-950'
+                  : 'text-slate-300 hover:text-white'
+              }`}
+            >
+              資產預覽
+            </button>
+            <button
+              type="button"
+              onClick={() => setCenterMode('image-to-asset')}
+              className={`flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-bold transition ${
+                centerMode === 'image-to-asset'
+                  ? 'bg-cyan-400 text-slate-950'
+                  : 'text-slate-300 hover:text-white'
+              }`}
+            >
+              <Upload className="h-3.5 w-3.5" />
+              圖片轉資產 (Modly 3D)
+            </button>
+          </div>
+          {centerMode === 'preview' && (
+            <div className="flex items-center gap-2">
+              {selected.modelUrl && (
+                <div className="flex items-center gap-1 rounded-md border border-slate-700 bg-slate-950 p-0.5 text-[10px]">
+                  <button
+                    type="button"
+                    onClick={() => setPreviewMode('3d')}
+                    className={`rounded px-2 py-1 font-bold ${previewMode === '3d' ? 'bg-cyan-400 text-slate-950' : 'text-slate-300'}`}
+                  >
+                    3D 模型
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setPreviewMode('2d')}
+                    className={`rounded px-2 py-1 font-bold ${previewMode === '2d' ? 'bg-cyan-400 text-slate-950' : 'text-slate-300'}`}
+                  >
+                    2D 參考圖
+                  </button>
+                </div>
+              )}
+              <button type="button" onClick={() => void copyCharacterId()} className="rounded-md border border-slate-700 p-2 text-slate-300 hover:text-cyan-300" title="複製角色 ID"><Copy className="h-4 w-4" /></button>
+              <button type="button" onClick={duplicateSelected} className="rounded-md border border-slate-700 p-2 text-slate-300 hover:text-cyan-300" title="複製角色"><Download className="h-4 w-4" /></button>
+            </div>
+          )}
         </div>
-        <div className="overflow-hidden rounded-lg border border-slate-800"><CharacterPreview character={selected} large /></div>
-        {message && <div className="mt-3 flex items-center gap-2 rounded-md border border-slate-800 bg-slate-950/70 px-3 py-2 text-xs text-slate-300"><Check className="h-3.5 w-3.5 text-cyan-400" />{message}</div>}
+        {centerMode === 'image-to-asset' ? (
+          <ModlyImageToAssetPanel
+            defaultCategory={libraryCategory === 'all' ? 'item' : libraryCategory}
+            onAssetCreated={(asset, createdMessage) => {
+              const next = addCharacterStudioAsset(asset);
+              setCharacters(next);
+              setSelectedId(asset.id);
+              setPreviewMode(asset.modelUrl ? '3d' : '2d');
+              setCenterMode('preview');
+              setMessage(createdMessage);
+            }}
+          />
+        ) : (
+          <>
+            <div className="mb-3 flex items-center justify-between text-[10px] text-slate-400">
+              <span>{CATEGORY_LABELS[selected.category || 'character']} · {selected.style === 'vector' ? '向量外觀' : selected.style === '3d' ? '立體模型外觀' : '上傳資產預覽'}</span>
+              {selected.sourceName && <span className="text-cyan-300/80">來源：{selected.sourceName}</span>}
+            </div>
+            <div className="mb-3 grid gap-2 border border-slate-800 bg-slate-950/50 p-3 sm:grid-cols-2">
+              <div className="min-w-0"><div className="text-[10px] font-semibold text-slate-500">ENGLISH OBJECT NAME</div><div className="mt-1 break-words text-xs font-semibold text-amber-200">{getAssetEnglishName(selected)}</div></div>
+              <div className="min-w-0"><div className="text-[10px] font-semibold text-slate-500">MENTIONED IN SCRIPT</div><div className="mt-1 line-clamp-3 break-words text-[11px] leading-relaxed text-cyan-100">{selected.scriptMention || 'No project script reference yet. Generate or edit this asset to add one.'}</div></div>
+            </div>
+            <div className="overflow-hidden rounded-lg border border-slate-800">
+              {selected.modelUrl && previewMode === '3d' ? (
+                <ModelPreviewCanvas modelUrl={selected.modelUrl} height={310} />
+              ) : (
+                <CharacterPreview character={selected} large />
+              )}
+            </div>
+            {message && <div className="mt-3 flex items-center gap-2 rounded-md border border-slate-800 bg-slate-950/70 px-3 py-2 text-xs text-slate-300"><Check className="h-3.5 w-3.5 text-cyan-400" />{message}</div>}
+          </>
+        )}
       </main>
 
       <aside className="overflow-y-auto p-4 space-y-4">
         <div><label className="mb-1 block text-[11px] text-slate-400">資產類別</label><select value={selected.category || 'character'} onChange={(event)=>updateSelected({category:event.target.value as StudioCategory})} className="w-full rounded-md border border-slate-700 bg-slate-950 px-2 py-2 text-xs text-white">{(['character','background','item','other'] as const).map(category=><option key={category} value={category}>{CATEGORY_LABELS[category]}</option>)}</select></div>
         <div><label className="mb-1 block text-[11px] text-slate-400">名稱</label><input value={selected.name} onChange={(event) => updateSelected({ name: event.target.value })} className="w-full rounded-md border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white" /></div>
+        <div><label className="mb-1 block text-[11px] text-slate-400">English object name</label><input value={getAssetEnglishName(selected)} onChange={(event) => updateSelected({ englishName: event.target.value })} placeholder="Laptop computer (PC)" className="w-full rounded-md border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white placeholder:text-slate-600" /></div>
+        <div><label className="mb-1 block text-[11px] text-slate-400">How it is mentioned in the script</label><textarea value={selected.scriptMention || ''} onChange={(event) => updateSelected({ scriptMention: event.target.value })} rows={3} placeholder="Paste or review the exact narration sentence that refers to this object" className="w-full resize-y rounded-md border border-slate-700 bg-slate-950 px-3 py-2 text-xs leading-relaxed text-white placeholder:text-slate-600" /></div>
         <div><label className="mb-1 block text-[11px] text-slate-400">用途／定位</label><input value={selected.role} onChange={(event) => updateSelected({ role: event.target.value })} className="w-full rounded-md border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white" /></div>
         <div className="grid grid-cols-2 gap-3"><div><label className="mb-1 block text-[11px] text-slate-400">外觀風格</label><select value={selected.style} onChange={(event) => updateSelected({ style: event.target.value as CharacterStyle })} className="w-full rounded-md border border-slate-700 bg-slate-950 px-2 py-2 text-xs text-white"><option value="vector">向量 2D</option><option value="3d">立體人物</option><option value="uploaded">上傳資產</option></select></div><div><label className="mb-1 block text-[11px] text-slate-400">預設姿勢</label><select value={selected.pose} onChange={(event) => updateSelected({ pose: event.target.value as CharacterPose })} className="w-full rounded-md border border-slate-700 bg-slate-950 px-2 py-2 text-xs text-white"><option value="standing">站立</option><option value="presenting">講解</option><option value="inspecting">觀察</option></select></div></div>
+        <div><label className="mb-1 block text-[11px] text-slate-400">美術生成風格</label><select value={selected.artStyle || getDefaultAssetArtStyle(selected.category || 'character', selected.role)} onChange={(event) => updateSelected({ artStyle: event.target.value as AssetArtStyle })} disabled={generating} className="w-full rounded-md border border-slate-700 bg-slate-950 px-2 py-2 text-xs text-white disabled:opacity-50">{ASSET_ART_STYLES.map((style) => <option key={style.id} value={style.id}>{style.label}</option>)}</select></div>
+        <div className="space-y-2 rounded-md border border-cyan-500/20 bg-cyan-500/[0.04] p-3">
+          <label className="block text-[11px] text-slate-400" htmlFor="studio-image-model">AI 圖片模型</label>
+          <select id="studio-image-model" value={imageModel} onChange={(event) => setImageModel(event.target.value as ImageGenerationModel)} disabled={generating} className="w-full rounded-md border border-slate-700 bg-slate-950 px-2 py-2 text-xs text-white disabled:opacity-50">{IMAGE_GENERATION_MODELS.map((model) => <option key={model} value={model}>{model}</option>)}</select>
+          <button type="button" onClick={() => void generateNewImage()} disabled={generating || uploading} className="flex w-full items-center justify-center gap-2 rounded-md bg-cyan-400 px-3 py-2 text-xs font-bold text-slate-950 hover:bg-cyan-300 disabled:cursor-not-allowed disabled:opacity-50"><Sparkles className={`h-3.5 w-3.5 ${generating ? 'animate-pulse' : ''}`} />{generating ? '生成新圖片中…' : '依所選風格生成新圖片'}</button>
+          <p className="text-[10px] leading-relaxed text-slate-500">生成結果會成為此共享資產的新圖片，後續專案會使用同一版本。</p>
+        </div>
         <div><div className="mb-2 text-[11px] text-slate-400">膚色</div><div className="flex flex-wrap gap-2">{SKIN_OPTIONS.map((color) => <button key={color} type="button" aria-label={`膚色 ${color}`} onClick={() => updateSelected({ skin: color })} className={`h-7 w-7 rounded-full border-2 ${selected.skin === color ? 'border-cyan-300' : 'border-slate-700'}`} style={{ background: color }} />)}</div></div>
         <div><div className="mb-2 text-[11px] text-slate-400">髮色</div><div className="flex flex-wrap gap-2">{HAIR_OPTIONS.map((color) => <button key={color} type="button" aria-label={`髮色 ${color}`} onClick={() => updateSelected({ hair: color })} className={`h-7 w-7 rounded-full border-2 ${selected.hair === color ? 'border-cyan-300' : 'border-slate-700'}`} style={{ background: color }} />)}</div></div>
         <div><div className="mb-2 text-[11px] text-slate-400">服裝色</div><div className="flex flex-wrap gap-2">{SHIRT_OPTIONS.map((color) => <button key={color} type="button" aria-label={`服裝色 ${color}`} onClick={() => updateSelected({ shirt: color })} className={`h-7 w-7 rounded-full border-2 ${selected.shirt === color ? 'border-cyan-300' : 'border-slate-700'}`} style={{ background: color }} />)}</div></div>
@@ -378,7 +482,7 @@ export const CharacterStudio: React.FC = () => {
           <button type="button" disabled={uploading} onClick={() => imageInputRef.current?.click()} className="flex items-center justify-center gap-1.5 rounded-md border border-slate-700 px-2 py-2 text-xs text-slate-200 hover:border-cyan-400"><ImagePlus className="h-3.5 w-3.5" />參考圖</button>
           <button type="button" disabled={uploading} onClick={() => modelInputRef.current?.click()} className="flex items-center justify-center gap-1.5 rounded-md border border-slate-700 px-2 py-2 text-xs text-slate-200 hover:border-cyan-400"><Upload className="h-3.5 w-3.5" />上傳 GLB</button>
         </div>
-        {selected.sketchfabUid && <div className="rounded-md border border-slate-800 bg-slate-950/60 p-2 text-[10px] leading-relaxed text-slate-400"><div className="font-bold text-slate-300">Sketchfab 出處</div><div>{selected.sourceName}</div><div>{selected.license}</div><div className="break-all">UID: {selected.sketchfabUid}</div></div>}
+        {selected.sketchfabUid && <div className="rounded-md border border-slate-800 bg-slate-950/60 p-2 text-[10px] leading-relaxed text-slate-400"><div className="font-bold text-slate-300">Sketchfab 出處</div><div>{selected.sourceName}</div><div>{selected.license}</div>{selected.sketchfabUrl && <a href={selected.sketchfabUrl} target="_blank" rel="noreferrer" className="block truncate text-cyan-300 underline">查看模型</a>}{selected.licenseUrl && <a href={selected.licenseUrl} target="_blank" rel="noreferrer" className="block truncate text-cyan-300 underline">查看授權</a>}<div className="break-all">UID: {selected.sketchfabUid}</div></div>}
         {!selected.builtIn && <button type="button" onClick={deleteSelected} className="flex w-full items-center justify-center gap-2 rounded-md border border-red-900/70 px-3 py-2 text-xs text-red-300 hover:bg-red-950/40"><Trash2 className="h-3.5 w-3.5" />刪除資產</button>}
         <div className="border-t border-slate-800 pt-4">
           <div className="mb-2 flex items-center justify-between"><div><div className="text-xs font-bold text-slate-200">Sketchfab 模型庫</div><div className="mt-0.5 text-[10px] text-slate-500">搜尋角色或場景資產模型</div></div></div>

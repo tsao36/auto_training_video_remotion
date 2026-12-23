@@ -14,6 +14,7 @@ import {
   Check,
   Mic,
   ChevronDown,
+  Palette,
 } from 'lucide-react';
 import {
   CONTENT_LANGUAGES,
@@ -145,6 +146,7 @@ export const SourceWizardModal: React.FC<SourceWizardModalProps> = ({
   const [autoOnlineImages, setAutoOnlineImages] = useState(true);
   const [durationSeconds, setDurationSeconds] = useState<number>(300);
   const [videoTheme, setVideoTheme] = useState<VideoThemeChoice>('amber-explainer');
+  const [showArtStyles, setShowArtStyles] = useState(false);
   const [availableSeriesTemplate] = useState(() => loadSeriesTemplate());
   const [researchText, setResearchText] = useState('');
   const [brief, setBrief] = useState<TrainingBrief>({
@@ -1099,9 +1101,20 @@ export const SourceWizardModal: React.FC<SourceWizardModalProps> = ({
               3. 影片背景主題
             </legend>
             <p className="mb-3 text-[11px] text-slate-500">
-              所有影片固定使用「琥珀動態解說」；場景仍會依腳本自由組合 Remotion 元件、圖表與轉場。
+              選擇影片的整體視覺主題。Lemo-Opuscar 風格由現有元件詮釋，並非原作動畫的完整重製。
             </p>
-            <div className="grid max-w-sm grid-cols-1 gap-3">
+            <button
+              type="button"
+              aria-expanded={showArtStyles}
+              aria-controls="video-art-styles"
+              onClick={() => setShowArtStyles((open) => !open)}
+              className="flex w-full items-center gap-3 border border-slate-700 bg-slate-900 px-3 py-3 text-left text-sm text-slate-100 hover:border-cyan-400 focus-visible:outline focus-visible:outline-2 focus-visible:outline-cyan-400"
+            >
+              <Palette className="h-5 w-5 shrink-0 text-cyan-300" />
+              <span className="min-w-0 flex-1"><span className="block font-semibold">選擇藝術風格</span><span className="block truncate text-xs text-slate-400">{selectedVideoTheme.name}</span></span>
+              <ChevronDown className={`h-4 w-4 shrink-0 transition-transform ${showArtStyles ? 'rotate-180' : ''}`} />
+            </button>
+            {showArtStyles && <div id="video-art-styles" className="mt-3 grid max-h-96 grid-cols-1 gap-3 overflow-y-auto pr-1 sm:grid-cols-2">
               {VIDEO_THEMES.map((theme) => {
                 const selected = videoTheme === theme.id;
                 return (
@@ -1120,6 +1133,7 @@ export const SourceWizardModal: React.FC<SourceWizardModalProps> = ({
                       checked={selected}
                       onChange={() => {
                         setVideoTheme(theme.id);
+                        setShowArtStyles(false);
                         window.requestAnimationFrame(() =>
                           themePreviewRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' })
                         );
@@ -1186,7 +1200,8 @@ export const SourceWizardModal: React.FC<SourceWizardModalProps> = ({
                   </label>
                 );
               })}
-            </div>
+            </div>}
+            <a href="https://lemomo-ai.github.io/lemo-opuscar/" target="_blank" rel="noreferrer" className="mt-2 inline-block text-xs text-cyan-300 underline underline-offset-2">瀏覽 Lemo-Opuscar 原作風格與授權</a>
 
             <div ref={themePreviewRef} className="mt-4 scroll-mb-24 border-t border-slate-800 pt-4">
               <div className="mb-2 flex items-center justify-between gap-3">
@@ -1317,9 +1332,6 @@ export const SourceWizardModal: React.FC<SourceWizardModalProps> = ({
                   }}
                 >
                   先確認參考時脈與重置信號，再驗證鏈路訓練是否穩定完成。
-                  {selectedVideoTheme.layout !== 'explainer-canvas' && (
-                    <span className="absolute inset-x-0 bottom-0 h-0.5" style={{ background: `linear-gradient(90deg, ${selectedVideoTheme.accentColor}, ${selectedVideoTheme.secondaryAccent})`, width: '42%' }} />
-                  )}
                 </div>
               </div>
             </div>

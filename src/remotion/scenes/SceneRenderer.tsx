@@ -94,7 +94,10 @@ export const SceneRenderer: React.FC<SceneRendererProps> = ({
       ? getElementRevealFrame(allCues, itemIndex, itemCount, sceneTotalFrames)
       : defaultFrame;
 
-  if (scene3dMode === 'blender-models') {
+  const visualMode = scene.diagramData?.modelScene?.visualMode;
+  const useThreeModelStage = scene3dMode === 'blender-models' && visualMode !== 'abstract-remotion';
+
+  if (useThreeModelStage) {
     return <BlenderWifiStage scene={scene} accent={accent} />;
   }
 

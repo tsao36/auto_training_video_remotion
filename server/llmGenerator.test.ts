@@ -139,10 +139,13 @@ describe('llmGenerator', () => {
     const board = {setting:'窗台',before:'葉片飄在空中',after:'葉片落在土上',background:'#eeddbb',scenery:[shape],props:[{kind:'object',label:'葉片',color:'#558844',from:[30,30],to:[60,65],paths:[shape]}]};
     const titles = ['葉片落下','風把葉吹走','葉片落地'];
     const replies = [{title:'風中的葉片',scenes:titles.map(title=>({title,script:`仔細觀察，${title}。`}))},{boards:[]},{boards:[board,board,board]}];
-    const fetchMock = vi.fn(async () => new Response(JSON.stringify({choices:[{message:{content:JSON.stringify(replies.shift())}}]}), {status:200}));
+    const fetchMock = vi.fn(async (_url:unknown,_init:RequestInit) => new Response(JSON.stringify({choices:[{message:{content:JSON.stringify(replies.shift())}}]}), {status:200}));
     vi.stubGlobal('fetch',fetchMock);
-    const plan = await generateIllustratedPlan('風中的葉片',30,{provider:'openai-compatible',baseUrl:'http://localhost:1234/v1',model:'test'});
+    const plan = await generateIllustratedPlan('風中的葉片',30,{provider:'openai-compatible',baseUrl:'http://localhost:1234/v1',model:'test'},'',{},()=>{},undefined,undefined,'zh-TW','blueprint');
     expect(fetchMock).toHaveBeenCalledTimes(3);
+    const boardPrompt=JSON.parse(String(fetchMock.mock.calls[1][1].body)).messages[0].content;
+    expect(boardPrompt).toContain('ART DIRECTION: 工程藍圖');
+    expect(boardPrompt).toContain('#102f4c');
     expect(plan.scenes.map(scene=>scene.title)).toEqual(titles);
     expect(plan.scenes.reduce((seconds,scene)=>seconds+scene.durationSeconds,0)).toBe(30);
     expect(plan.scenes.every(scene=>scene.animation.showSubtitles && scene.captions?.length && scene.illustratedBoard?.scenery?.length)).toBe(true);
@@ -565,6 +568,20 @@ describe('llmGenerator', () => {
 
     expect(res.mode).toBe('smart-fallback');
     expect(res.scenePatch.animation?.effect).toBe('glitch-alert');
+  });
+
+  it('retains a manually selected video theme in the fallback plan', async () => {
+    clearLlmEnv();
+    const result = await generateVideoPlanWithLlm({
+      topic: 'PCIe Debug',
+      durationSeconds: 60,
+      domain: 'auto',
+      videoTheme: 'blueprint',
+      language: 'zh-TW',
+    });
+
+    expect(result.videoTheme).toBe('blueprint');
+    expect(result.videoThemeSource).toBe('manual');
   });
 
   it('supports element-composed scenes with full-viewport Remotion elements and AI auto videoTheme', async () => {

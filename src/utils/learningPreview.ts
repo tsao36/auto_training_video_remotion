@@ -140,7 +140,7 @@ function formatLearningPreview(items: string[], language?: ContentLanguage): str
   return `這部影片你將學到三件事：第一，${items[0]}；第二，${items[1]}；第三，${items[2]}。`;
 }
 
-function removeExistingLearningPreview(script: string, language?: ContentLanguage): string {
+export function removeExistingLearningPreview(script: string, language?: ContentLanguage): string {
   const trimmed = script.trim();
   const prefix = language === 'en-US'
     ? /in this video,\s*you(?:(?:'|’)ll| will) learn (?:three|3) things\s*:/i

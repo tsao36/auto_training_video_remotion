@@ -26,6 +26,10 @@ describe('systematic scene layout policy', () => {
     expect(bounds.bottom).toBeLessThanOrEqual(COMPOSITION_HEIGHT - CAPTION_BAND_HEIGHT);
   });
 
+  it('reserves room for two caption lines at the maximum supported font size', () => {
+    expect(CAPTION_BAND_HEIGHT).toBeGreaterThanOrEqual(2 * 80 * 1.38 + 10 + 12 + 2 + 20);
+  });
+
   it('uses explicit transform scaling for every composition consumer', () => {
     const style = getSceneStageStyle();
     expect(style.transform).toMatch(/^scale\(\d/);

@@ -8,6 +8,7 @@ import { DataStory } from '../compositions/data-story';
 import { BrowserFlow } from '../compositions/browser-flow';
 import { TitleCard, titleCardDefaultProps } from '../compositions/title-card';
 import { WifiConnectionProcess } from '../compositions/wifi-connection';
+import { Wifi8NPCA } from './Wifi8NPCA';
 
 const defaultProject = createEmptyProject('debug-logic');
 
@@ -76,6 +77,14 @@ export const RemotionRoot: React.FC = () => {
         url: 'remotionui.com/docs/components',
         title: 'Remotion 元素瀏覽流程',
       }}
+    />
+    <Composition
+      id="Wifi8NPCA"
+      component={Wifi8NPCA}
+      durationInFrames={9000}
+      fps={30}
+      width={1920}
+      height={1080}
     />
     <Composition
       id="AutomaticRunnerTest"

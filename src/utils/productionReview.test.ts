@@ -4,6 +4,7 @@ import {
   countApprovedScenes,
   ensureSceneReview,
   invalidateSceneReviews,
+  projectReviewMessage,
   sceneStageReady,
 } from './productionReview';
 
@@ -38,5 +39,22 @@ describe('productionReview', () => {
       storyboard: { status: 'pending' },
       voice: approved.voice,
     });
+    expect(invalidateSceneReviews(approved, { voice: true })).toEqual({
+      script: approved.script,
+      storyboard: approved.storyboard,
+      voice: { status: 'pending' },
+    });
+  });
+
+  it('reports the first incomplete production gate in order', () => {
+    const scriptApproved = ensureSceneReview();
+    scriptApproved.script = { status: 'approved' };
+    expect(projectReviewMessage({ scenes: [scene()] })).toBe('還有 1 幕腳本未審核');
+    expect(projectReviewMessage({ scenes: [scene(scriptApproved)] })).toBe('還有 1 幕分鏡未審核');
+
+    scriptApproved.storyboard = { status: 'approved' };
+    expect(projectReviewMessage({ scenes: [scene(scriptApproved)] })).toBe('還有 1 幕配音未審核');
+    scriptApproved.voice = { status: 'approved' };
+    expect(projectReviewMessage({ scenes: [scene(scriptApproved)] })).toBeNull();
   });
 });

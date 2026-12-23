@@ -114,8 +114,9 @@ function parseIllustratedScript(value:unknown,count:number,language:ContentLangu
   return {title,scenes,audience:typeof plan.audience==='string'?plan.audience.trim().slice(0,120):''};
 }
 
-export async function generateIllustratedPlan(topic:string, duration:number, config?:Partial<LlmConfig>, audienceHint='', models:{script?:string;boards?:string}={}, report:(event:StageEvent)=>void=()=>{},resume?:SceneCheckpoint,redraw?:{sceneNumber:number;correction?:string},languageCode:string=DEFAULT_CONTENT_LANGUAGE) {
+export async function generateIllustratedPlan(topic:string, duration:number, config?:Partial<LlmConfig>, audienceHint='', models:{script?:string;boards?:string}={}, report:(event:StageEvent)=>void=()=>{},resume?:SceneCheckpoint,redraw?:{sceneNumber:number;correction?:string},languageCode:string=DEFAULT_CONTENT_LANGUAGE,videoTheme?:unknown) {
   const language=getContentLanguage(languageCode);
+  const artTheme=isVideoThemeId(videoTheme)?VIDEO_THEMES.find(theme=>theme.id===videoTheme):undefined;
   const regionalGuidance=getRegionalTerminologyPromptGuidance(language.value);
   const cfg=resolveLlmConfig(config,'planning');
   if (!cfg.apiKey && !isLocalLlmEndpoint(cfg.baseUrl)) throw Error('請先在設定中連接文字模型，再生成插畫影片。');
@@ -163,7 +164,8 @@ export async function generateIllustratedPlan(topic:string, duration:number, con
         const teaching=`Respect the script and visualIntent. For pure narrative omit graphic; draw the actual interaction, not merely two states described in words. For essential steps add graphic:{kind:'list',items:[2-4 Traditional Chinese labels each <=14 characters]}. For a meaningful integer change explicitly grounded in the script add graphic:{kind:'counter',label,unit,from,to} with short Traditional Chinese label and unit. These info panels are rendered automatically alongside the scene; do not draw text in paths. Show biological or material changes using distinct before/after shapes (optional endPaths on object props, same format as paths). Use close-ups to show contact, relevant props and the action. Do not promise gestures you cannot depict.`;
         const sceneNumbers=pending.map(index=>offset+index+1);
         const previousBoard=scenes.at(-1)?.illustratedBoard??resume?.boards?.[offset];
-        const answer=await generate('boards',prompt+' '+layout+' '+teaching,JSON.stringify({topic,audience,scenes:pending.map(index=>({...batch[index],sceneNumber:offset+index+1})),correction:problem,previousSetting:previousBoard?.setting,previousCast:previousBoard?.props.filter(p=>p.kind!=='object').map(({kind,label,color})=>({kind,label,color}))}),`${attempt?'重試':redraw?'重畫':'繪製'}第 ${sceneNumbers.join('、')} 幕`,{sceneNumbers,state:attempt?'retrying':'drawing'});
+        const artDirection=artTheme&&artTheme.id!=='amber-explainer'?` ART DIRECTION: ${artTheme.name}. ${artTheme.description} Use ${artTheme.previewColors.join(', ')} as the principal palette. For this style, this palette and background override the earlier light paper instruction; keep all details and labels legible.`:'';
+        const answer=await generate('boards',prompt+' '+layout+' '+teaching+artDirection,JSON.stringify({topic,audience,scenes:pending.map(index=>({...batch[index],sceneNumber:offset+index+1})),correction:problem,previousSetting:previousBoard?.setting,previousCast:previousBoard?.props.filter(p=>p.kind!=='object').map(({kind,label,color})=>({kind,label,color}))}),`${attempt?'重試':redraw?'重畫':'繪製'}第 ${sceneNumbers.join('、')} 幕`,{sceneNumbers,state:attempt?'retrying':'drawing'});
         const boards=(answer as {boards?:unknown[]})?.boards;
         if(!Array.isArray(boards)||boards.length!==pending.length)throw Error('分鏡數與場景數不符');
         const issues:string[]=[];
@@ -2892,6 +2894,7 @@ export async function generateVideoPlanWithLlm(input: GeneratePlanParams): Promi
     .map((theme) => `- "${theme.id}": ${theme.name}（${theme.description}）`)
     .join('\n');
   const autoSelectTheme = !input.videoTheme || input.videoTheme === 'auto';
+  const requestedTheme = VIDEO_THEMES.find((theme) => theme.id === input.videoTheme);
 
   if (canCallLlm) {
     try {
@@ -3010,7 +3013,7 @@ ${getAiElementPrompt()}
    - Select GL components only when their WebGL visual materially clarifies the topic; otherwise prefer a non-GL chart, diagram, caption, or callout.
 ${autoSelectTheme ? `   - VIDEO THEME SELECTION: Choose the single best global "videoTheme" for the whole video from:
 ${themeMenuPrompt}
-     Also provide a concise "videoThemeReason" in ${language.promptName} explaining why this base theme fits the topic and selected Remotion elements.` : `   - VIDEO THEME: The user selected "${input.videoTheme}". Keep scene visuals harmonious with this theme.`}
+    Also provide a concise "videoThemeReason" in ${language.promptName} explaining why this base theme fits the topic and selected Remotion elements.` : `   - VIDEO THEME: The user selected "${input.videoTheme}" (${requestedTheme?.name}: ${requestedTheme?.description}). Keep scene visuals harmonious with this theme.`}
    - VISUAL METAPHOR & OBJECT CHOREOGRAPHY (VERY IMPORTANT when narration uses a real-world analogy):
      * Whenever the script uses a concrete everyday metaphor (e.g. 「想像你家門鎖…金鑰…解鎖」、「主鑰與 Nonce 衍生出臨時子鑰」、「就像高速公路多線道」、「像寄封蠟信封握手」、「像紅綠燈閘門」、「像水管瓶頸」、「像濾網盾牌」), ALWAYS set "template": "element-composed" and provide "diagramData.metaphorScene" so Remotion draws and animates the REAL physical metaphor instead of generic boxes!
      * SEMANTIC ALIGNMENT FIRST: The chosen preset MUST literally match the metaphor in that scene's script (NEVER force an unrelated preset like "highway-lanes" on a door/lock/key scene just to avoid repeating a preset). ALWAYS fill scene-specific subjectLabel, actorLabel, outcomeLabel, and beatCaptions (never leave them empty). Prefer "mode": "preset" with one of these 7 rich animated presets:
@@ -3046,7 +3049,7 @@ Return JSON schema:
 {
   "title": "string",
   "subtitle": "string",
-  "videoTheme": "amber-explainer",
+  "videoTheme": "${autoSelectTheme ? 'one of the theme IDs listed above' : input.videoTheme}",
   "videoThemeReason": "short reason in ${language.promptName}",
   "scenes": [tradeoff-spectrum|golden-quote|
     {

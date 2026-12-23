@@ -6,6 +6,7 @@ import { BackgroundMusicConfig, ContentLanguage, Scene3dMode, SceneSpec, VideoCa
 import { normalizeSceneCaptions } from '../utils/captions';
 import { getVideoTheme, getVideoThemeStyle } from '../utils/videoThemes';
 import { HudOverlay } from './components/HudOverlay';
+import {Page as WirelessPage} from '../../previews/scene2/Storybook';
 import { ScenePrimitiveLayer } from './components/ScenePrimitiveLayer';
 import {
   CAPTION_BAND_HEIGHT,
@@ -82,7 +83,7 @@ export const TechTrainingVideo: React.FC<TechTrainingVideoProps> = ({
                     overflow: 'hidden',
                   }}
                 >
-                  {scene.illustratedBoard ? <IllustratedPage board={scene.illustratedBoard} title={scene.title} duration={effectiveDuration} assetBaseUrl={audioBaseUrl}/> : <div
+                  {scene.illustratedBoard ? <IllustratedPage board={scene.illustratedBoard} title={scene.title} duration={effectiveDuration} assetBaseUrl={audioBaseUrl} modelUpgrade={scene3dMode==='blender-models'}/> : <div
                     style={getSceneStageStyle()}
                   >
                     <SceneRenderer
@@ -110,6 +111,7 @@ export const TechTrainingVideo: React.FC<TechTrainingVideoProps> = ({
                   videoTheme={videoTheme}
                   technicalTermsWhitelist={approvedTechnicalTerms}
                 />
+                {scene.wirelessShot && <WirelessPage scene={scene}/>}
                 <TeachingLayer timeline={timeline} assetBase={audioBaseUrl}/>
                 {resolvedAudio && <Audio src={resolvedAudio} />}
               </AbsoluteFill>

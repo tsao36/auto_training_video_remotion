@@ -80,7 +80,7 @@ function getSceneDiagramItemCount(scene: SceneSpec): number {
 
 export function evaluateProjectQuality(
   project: Pick<TrainingProject, 'scenes' | 'language' | 'title'> &
-    Partial<Pick<TrainingProject, 'brief' | 'researchSources' | 'backgroundMusic'>>,
+    Partial<Pick<TrainingProject, 'brief' | 'researchSources' | 'backgroundMusic' | 'scene3dMode'>>,
   options: QualityLintOptions = {}
 ): QualityReport {
   const issues: QualityIssue[] = [];
@@ -121,6 +121,23 @@ export function evaluateProjectQuality(
     (scene, index) => index > 0 && !['title-hero', 'chapter-divider', 'summary-takeaways', 'pptx-slide'].includes(scene.template)
   );
 
+  if (project.scene3dMode === 'blender-models') {
+    const teachingScenes = scenes.filter((scene) =>
+      !['title-hero', 'chapter-divider', 'summary-takeaways', 'golden-quote'].includes(scene.template)
+    );
+    const concreteScenes = teachingScenes.filter((scene) =>
+      scene.diagramData?.modelScene?.visualMode === 'concrete-3d'
+    );
+    const concreteShare = teachingScenes.length ? concreteScenes.length / teachingScenes.length : 0;
+    if (teachingScenes.length >= 5 && concreteShare < 0.8) {
+      issues.push({
+        level: 'warning',
+        code: 'concrete-3d-share-low',
+        message: `教學與應用場景只有 ${Math.round(concreteShare * 100)}% 指定為具體 3D，低於 80% 目標；請依畫面描述補上可辨識物件、關係與動作。`,
+      });
+    }
+  }
+
   const maxTitleLen = cjk ? 34 : 72;
   const maxPointLen = cjk ? 42 : 84;
   const nonPptxScenes: SceneSpec[] = [];
@@ -137,6 +154,28 @@ export function evaluateProjectQuality(
     const subtitle = (scene.subtitle || '').trim();
     const script = (scene.script || '').trim();
     const duration = Number(scene.durationSeconds) || 0;
+    const modelScene = scene.diagramData?.modelScene;
+
+    if (project.scene3dMode === 'blender-models' && modelScene) {
+      if (modelScene.visualMode === 'concrete-3d' && !(modelScene.concreteObjects?.length)) {
+        issues.push({
+          level: 'warning',
+          code: 'concrete-3d-objects-missing',
+          message: `場景 ${sceneNo} 已指定具體 3D，但畫面描述沒有輸出 concreteObjects。`,
+          sceneIndex: index,
+          sceneId: scene.id,
+        });
+      }
+      if (modelScene.visualMode === 'abstract-remotion' && !(modelScene.remotionElements?.length)) {
+        issues.push({
+          level: 'warning',
+          code: 'abstract-remotion-elements-missing',
+          message: `場景 ${sceneNo} 已指定抽象 Remotion，但沒有指定 remotionElements。`,
+          sceneIndex: index,
+          sceneId: scene.id,
+        });
+      }
+    }
 
     if (index === learningPreviewIndex) {
       const previewClaim = `${title}\n${script}\n${scene.visualDescription || ''}`;

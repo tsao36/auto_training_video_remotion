@@ -15,7 +15,7 @@ export type LineupScreen = {
 };
 
 export type MultiDeviceLineupProps = {
-  /** Screen for each device, in lineup order: phone, tablet, laptop. */
+  /** Legacy compatibility prop; phone devices are not used in PC-team scenarios. */
   phone?: LineupScreen;
   tablet?: LineupScreen;
   laptop?: LineupScreen;
@@ -46,7 +46,6 @@ const clamp = {
 
 /** Screen sizes in CSS pixels before `scale`. Ratios are the real hardware. */
 const HARDWARE = {
-  phone: { screenW: 148, screenH: 320, bezel: 8, radius: 26 },
   tablet: { screenW: 236, screenH: 316, bezel: 11, radius: 20 },
   laptop: { screenW: 396, screenH: 248, bezel: 9, radius: 12 },
 } as const;
@@ -54,18 +53,18 @@ const HARDWARE = {
 type DeviceKind = keyof typeof HARDWARE;
 
 /**
- * One design at three widths, arriving in order.
+ * One design at two widths, arriving in order.
  *
  * Devices land largest-last: the laptop is the widest object and the thing a
  * viewer ends up reading, so it arrives on top of a lineup that already exists
  * rather than being the thing everything else lands beside.
  *
  * Screens are real elements at each device's own pixel size, not one screenshot
- * scaled three ways â pass the same `children` and whatever you render lays
+ * scaled two ways â pass the same `children` and whatever you render lays
  * itself out per width, which is the point of showing three devices at all.
  */
 export const MultiDeviceLineup: React.FC<MultiDeviceLineupProps> = ({
-  phone,
+  phone: _legacyPhone,
   tablet,
   laptop,
   children,
@@ -89,9 +88,8 @@ export const MultiDeviceLineup: React.FC<MultiDeviceLineupProps> = ({
           ...clamp,
         });
 
-  // Phone, tablet, laptop â the order they arrive in, smallest first.
+  // Tablet and laptop/PC â no phone client is used in PC-team scenarios.
   const devices: { kind: DeviceKind; screen?: LineupScreen }[] = [
-    { kind: "phone", screen: phone },
     { kind: "tablet", screen: tablet },
     { kind: "laptop", screen: laptop },
   ];
@@ -190,20 +188,6 @@ export const MultiDeviceLineup: React.FC<MultiDeviceLineupProps> = ({
                 </div>
               </div>
 
-              {device.kind === "phone" ? (
-                <div
-                  style={{
-                    position: "absolute",
-                    top: (spec.bezel + 5) * scale,
-                    left: "50%",
-                    transform: "translateX(-50%)",
-                    width: 44 * scale,
-                    height: 9 * scale,
-                    borderRadius: 999,
-                    background: "#05060A",
-                  }}
-                />
-              ) : null}
 
               {device.kind === "tablet" ? (
                 <div

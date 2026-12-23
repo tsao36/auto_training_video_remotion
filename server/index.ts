@@ -28,6 +28,14 @@ import {
   reviewProjectMetaphorsWithLlm,
 } from './llmGenerator';
 import { generateImage } from './imageGeneration';
+import {
+  cancelModlyRun,
+  getModlyRunStatus,
+  getModlyStatus,
+  importModlyRunAsGlb,
+  startModlyApi,
+  startModlyImageTo3D,
+} from './modlyService';
 import { loadLocalEnv } from './loadEnv';
 import { combineMediaQa, inspectRenderedMedia, inspectSceneVisuals } from './mediaQa';
 import { edgeSentenceCaptions, generateAlignedCaptions } from './captionAlignment';
@@ -78,11 +86,44 @@ if (loadedEnvFiles.length > 0) {
 }
 const AUDIO_DIR = path.join(ROOT_DIR, 'public', 'audio');
 const MUSIC_DIR = path.join(ROOT_DIR, 'public', 'music');
+const BGMUSIC_DIR = path.join(ROOT_DIR, 'bgmusic');
 const PPTX_MEDIA_DIR = path.join(ROOT_DIR, 'public', 'pptx-media');
 const REFERENCE_IMAGES_DIR = path.join(ROOT_DIR, 'public', 'reference-images');
+const REFERENCE_VIDEOS_DIR = path.join(ROOT_DIR, 'public', 'reference-videos');
 const IMPORTED_MEDIA_DIR = path.join(ROOT_DIR, 'public', 'imported');
 const CHARACTERS_DIR = path.join(ROOT_DIR, 'public', 'characters');
 const OUTPUT_DIR = path.join(ROOT_DIR, 'output');
+
+const COMMERCIAL_SAFE_SKETCHFAB_LICENSES = new Set(['cc0', 'by', 'by-sa']);
+
+function sketchfabLicenseSlug(details: any): string {
+  return String(details?.license?.slug || '').trim().toLowerCase();
+}
+
+function assertCommercialSafeSketchfabLicense(details: any): void {
+  const slug = sketchfabLicenseSlug(details);
+  if (slug && !COMMERCIAL_SAFE_SKETCHFAB_LICENSES.has(slug)) {
+    throw new Error(`Sketchfab 授權不適合商業用途自動匯入：${details?.license?.label || slug}`);
+  }
+}
+
+function writeSketchfabManifest(filePath: string, details: any, uid: string, format: 'glb' | 'gltf', modelUrl: string): void {
+  const manifestPath = `${filePath}.${format}.attribution.json`;
+  fs.writeFileSync(manifestPath, JSON.stringify({
+    uid,
+    name: details.name,
+    creator: details.user?.displayName || details.user?.username || 'Unknown',
+    creatorUsername: details.user?.username || null,
+    license: details.license?.label || details.license?.fullName || details.license?.slug || 'Unknown',
+    licenseSlug: sketchfabLicenseSlug(details) || null,
+    licenseUrl: details.license?.url || null,
+    modelUrl: `https://sketchfab.com/3d-models/${details.uid || uid}`,
+    source: 'Sketchfab',
+    format,
+    localUrl: modelUrl,
+    importedAt: new Date().toISOString(),
+  }, null, 2));
+}
 const PREVIEW_STILLS_DIR = path.join(OUTPUT_DIR, 'previews');
 const PROJECTS_DIR = path.join(ROOT_DIR, 'projects');
 const REMOTION_CREATE_JOBS_DIR = path.join(ROOT_DIR, 'output', 'remotion-create-jobs');
@@ -95,6 +136,7 @@ fs.mkdirSync(AUDIO_DIR, { recursive: true });
 fs.mkdirSync(MUSIC_DIR, { recursive: true });
 fs.mkdirSync(PPTX_MEDIA_DIR, { recursive: true });
 fs.mkdirSync(REFERENCE_IMAGES_DIR, { recursive: true });
+fs.mkdirSync(REFERENCE_VIDEOS_DIR, { recursive: true });
 fs.mkdirSync(IMPORTED_MEDIA_DIR, { recursive: true });
 fs.mkdirSync(CHARACTERS_DIR, { recursive: true });
 fs.mkdirSync(OUTPUT_DIR, { recursive: true });
@@ -109,6 +151,7 @@ app.use('/audio', express.static(AUDIO_DIR));
 app.use('/music', express.static(MUSIC_DIR));
 app.use('/pptx-media', express.static(PPTX_MEDIA_DIR));
 app.use('/reference-images', express.static(REFERENCE_IMAGES_DIR));
+app.use('/reference-videos', express.static(REFERENCE_VIDEOS_DIR));
 app.use('/imported', express.static(IMPORTED_MEDIA_DIR));
 app.use('/characters', express.static(CHARACTERS_DIR));
 app.use('/output', express.static(OUTPUT_DIR));
@@ -656,6 +699,7 @@ app.post('/api/sketchfab/import/:uid', async (req, res) => {
     if (!detailsResponse.ok) throw new Error(detailsResponse.status === 404 ? '找不到 Sketchfab 模型' : `無法取得模型資訊 (${detailsResponse.status})`);
     const details = await detailsResponse.json() as any;
     if (!details.isDownloadable) throw new Error('此 Sketchfab 模型不允許下載');
+    assertCommercialSafeSketchfabLicense(details);
 
     const downloadResponse = await fetch(`https://api.sketchfab.com/v3/models/${uid}/download`, { headers });
     if (!downloadResponse.ok) throw new Error(downloadResponse.status === 403 ? '沒有下載此模型的權限' : `無法取得下載連結 (${downloadResponse.status})`);
@@ -670,8 +714,11 @@ app.post('/api/sketchfab/import/:uid', async (req, res) => {
 
     if (preferred.format === 'glb' && !((buffer[0] === 0x50 && buffer[1] === 0x4B) || buffer.length < 4)) {
       const fileName = `${uid}-${safeName}.glb`;
-      fs.writeFileSync(path.join(CHARACTERS_DIR, fileName), buffer);
-      return res.json({ url: `/characters/${fileName}`, uid, name: details.name, license: details.license?.label || details.license?.slug || 'Sketchfab', username: details.user?.displayName || details.user?.username || 'Unknown', format: 'glb' });
+      const filePath = path.join(CHARACTERS_DIR, fileName);
+      const modelUrl = `/characters/${fileName}`;
+      fs.writeFileSync(filePath, buffer);
+      writeSketchfabManifest(filePath, details, uid, 'glb', modelUrl);
+      return res.json({ url: modelUrl, uid, name: details.name, license: details.license?.label || details.license?.slug || 'Sketchfab', licenseUrl: details.license?.url || null, username: details.user?.displayName || details.user?.username || 'Unknown', format: 'glb' });
     }
 
     const zip = await JSZip.loadAsync(buffer);
@@ -681,8 +728,11 @@ app.post('/api/sketchfab/import/:uid', async (req, res) => {
     if (glbEntry) {
       const glbBuffer = await glbEntry.async('nodebuffer');
       const fileName = `${uid}-${safeName}.glb`;
-      fs.writeFileSync(path.join(CHARACTERS_DIR, fileName), glbBuffer);
-      return res.json({ url: `/characters/${fileName}`, uid, name: details.name, license: details.license?.label || details.license?.slug || 'Sketchfab', username: details.user?.displayName || details.user?.username || 'Unknown', format: 'glb' });
+      const filePath = path.join(CHARACTERS_DIR, fileName);
+      const modelUrl = `/characters/${fileName}`;
+      fs.writeFileSync(filePath, glbBuffer);
+      writeSketchfabManifest(filePath, details, uid, 'glb', modelUrl);
+      return res.json({ url: modelUrl, uid, name: details.name, license: details.license?.label || details.license?.slug || 'Sketchfab', licenseUrl: details.license?.url || null, username: details.user?.displayName || details.user?.username || 'Unknown', format: 'glb' });
     }
     if (!gltfEntry) throw new Error('下載檔案不是可匯入的 GLB 或 GLTF');
 
@@ -695,7 +745,9 @@ app.post('/api/sketchfab/import/:uid', async (req, res) => {
       fs.mkdirSync(path.dirname(target), { recursive: true });
       fs.writeFileSync(target, await entry.async('nodebuffer'));
     }));
-    return res.json({ url: `/characters/${folderName}/${gltfEntry.name.replace(/\\/g, '/')}`, uid, name: details.name, license: details.license?.label || details.license?.slug || 'Sketchfab', username: details.user?.displayName || details.user?.username || 'Unknown', format: 'gltf' });
+    const modelUrl = `/characters/${folderName}/${gltfEntry.name.replace(/\\/g, '/')}`;
+    writeSketchfabManifest(path.join(folderPath, gltfEntry.name), details, uid, 'gltf', modelUrl);
+    return res.json({ url: modelUrl, uid, name: details.name, license: details.license?.label || details.license?.slug || 'Sketchfab', licenseUrl: details.license?.url || null, username: details.user?.displayName || details.user?.username || 'Unknown', format: 'gltf' });
   } catch (error) {
     return res.status(502).json({ error: error instanceof Error ? error.message : 'Sketchfab 模型匯入失敗' });
   }
@@ -721,6 +773,93 @@ app.post('/api/characters/upload', upload.single('file'), (req, res) => {
     return res.json({ url: `/characters/${fileName}`, fileName });
   } catch (error) {
     return res.status(500).json({ error: error instanceof Error ? error.message : '角色檔案儲存失敗' });
+  }
+});
+
+app.get('/api/modly/status', async (_req, res) => {
+  try {
+    const status = await getModlyStatus();
+    return res.json(status);
+  } catch (error) {
+    return res.status(500).json({ error: error instanceof Error ? error.message : '無法取得 Modly 狀態' });
+  }
+});
+
+app.post('/api/modly/start', async (_req, res) => {
+  try {
+    const status = await startModlyApi();
+    return res.status(status.reachable ? 200 : 503).json(status);
+  } catch (error) {
+    return res.status(500).json({ error: error instanceof Error ? error.message : '啟動 Modly API 失敗' });
+  }
+});
+
+app.post('/api/modly/generate', upload.single('image'), async (req, res) => {
+  try {
+    if (!req.file) return res.status(400).json({ error: '請先上傳要轉換的圖片檔案' });
+    const assetName = typeof req.body.name === 'string' ? req.body.name.trim() : undefined;
+    const modelId = typeof req.body.modelId === 'string' ? req.body.modelId.trim() : undefined;
+    let params: Record<string, unknown> = {};
+    if (typeof req.body.params === 'string' && req.body.params.trim()) {
+      try {
+        const parsed = JSON.parse(req.body.params);
+        if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+          params = parsed as Record<string, unknown>;
+        }
+      } catch {
+        return res.status(400).json({ error: 'Modly 參數格式須為有效的 JSON 物件' });
+      }
+    }
+    const result = await startModlyImageTo3D({
+      fileBuffer: req.file.buffer,
+      originalName: req.file.originalname || 'upload.png',
+      mimeType: req.file.mimetype || 'image/png',
+      charactersDir: CHARACTERS_DIR,
+      assetName,
+      modelId,
+      params,
+    });
+    return res.json(result);
+  } catch (error) {
+    return res.status(400).json({ error: error instanceof Error ? error.message : 'Modly 3D 生成啟動失敗' });
+  }
+});
+
+app.get('/api/modly/runs/:runId', async (req, res) => {
+  try {
+    const runId = String(req.params.runId || '').trim();
+    if (!runId) return res.status(400).json({ error: '缺少 runId' });
+    const status = await getModlyRunStatus(runId);
+    return res.json(status);
+  } catch (error) {
+    return res.status(502).json({ error: error instanceof Error ? error.message : '查詢 Modly 任務失敗' });
+  }
+});
+
+app.post('/api/modly/runs/:runId/cancel', async (req, res) => {
+  try {
+    const runId = String(req.params.runId || '').trim();
+    if (!runId) return res.status(400).json({ error: '缺少 runId' });
+    const result = await cancelModlyRun(runId);
+    return res.json({ ok: true, result });
+  } catch (error) {
+    return res.status(502).json({ error: error instanceof Error ? error.message : '取消 Modly 任務失敗' });
+  }
+});
+
+app.post('/api/modly/runs/:runId/import', async (req, res) => {
+  try {
+    const runId = String(req.params.runId || '').trim();
+    if (!runId) return res.status(400).json({ error: '缺少 runId' });
+    const assetName = typeof req.body?.name === 'string' ? req.body.name.trim() : undefined;
+    const imported = await importModlyRunAsGlb({
+      runId,
+      charactersDir: CHARACTERS_DIR,
+      assetName,
+    });
+    return res.json(imported);
+  } catch (error) {
+    return res.status(502).json({ error: error instanceof Error ? error.message : '匯入 Modly 3D 模型失敗' });
   }
 });
 
@@ -766,6 +905,106 @@ app.post('/api/characters/generate-image', async (req, res) => {
   }
 });
 
+app.get('/api/music/list', (_req, res) => {
+  try {
+    const allowedExt = new Set(['.mp3', '.wav', '.m4a', '.ogg', '.aac']);
+    const seen = new Set<string>();
+    const tracks: Array<{ fileName: string; workspacePath: string; url?: string; source: 'public/music' | 'bgmusic' }> = [];
+
+    for (const [dir, source, urlPrefix] of [
+      [MUSIC_DIR, 'public/music', '/music/'],
+      [BGMUSIC_DIR, 'bgmusic', undefined],
+    ] as const) {
+      if (!fs.existsSync(dir)) continue;
+      for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+        if (!entry.isFile()) continue;
+        const ext = path.extname(entry.name).toLowerCase();
+        if (!allowedExt.has(ext) || seen.has(entry.name)) continue;
+        seen.add(entry.name);
+        tracks.push({
+          fileName: entry.name,
+          workspacePath: `${source}/${entry.name}`,
+          ...(urlPrefix ? { url: `${urlPrefix}${encodeURIComponent(entry.name)}` } : {}),
+          source,
+        });
+      }
+    }
+
+    tracks.sort((a, b) => a.fileName.localeCompare(b.fileName));
+    res.json({ tracks });
+  } catch (err) {
+    res.status(500).json({ error: err instanceof Error ? err.message : 'Unable to list background music.' });
+  }
+});
+
+app.get('/api/reference-videos', (_req, res) => {
+  try {
+    const allowedExt = new Set(['.mp4', '.mov', '.webm', '.mkv']);
+    const dirs: Array<{ dir: string; prefix: string; urlPrefix?: string }> = [
+      { dir: REFERENCE_VIDEOS_DIR, prefix: 'public/reference-videos', urlPrefix: '/reference-videos/' },
+      { dir: path.join(ROOT_DIR, 'video_training'), prefix: 'video_training' },
+      { dir: path.join(ROOT_DIR, 'public', 'wifi8-demo'), prefix: 'public/wifi8-demo' },
+      { dir: path.join(ROOT_DIR, 'out'), prefix: 'out' },
+    ];
+    const videos: Array<{ fileName: string; workspacePath: string; url?: string; sizeBytes: number }> = [];
+
+    for (const { dir, prefix, urlPrefix } of dirs) {
+      if (!fs.existsSync(dir)) continue;
+      for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+        if (!entry.isFile()) continue;
+        const ext = path.extname(entry.name).toLowerCase();
+        if (!allowedExt.has(ext)) continue;
+        const fullPath = path.join(dir, entry.name);
+        const stat = fs.statSync(fullPath);
+        videos.push({
+          fileName: entry.name,
+          workspacePath: `${prefix}/${entry.name}`,
+          ...(urlPrefix ? { url: `${urlPrefix}${encodeURIComponent(entry.name)}` } : {}),
+          sizeBytes: stat.size,
+        });
+      }
+    }
+
+    videos.sort((a, b) => a.workspacePath.localeCompare(b.workspacePath));
+    res.json({ videos });
+  } catch (err) {
+    res.status(500).json({ error: err instanceof Error ? err.message : 'Unable to list reference videos.' });
+  }
+});
+
+app.post('/api/reference-videos/upload', packageUpload.single('file'), (req, res) => {
+  try {
+    if (!req.file) {
+      res.status(400).json({ error: '請選擇要上傳的參考影片檔案 (.mp4 / .mov / .webm / .mkv)' });
+      return;
+    }
+    const ext = path.extname(req.file.originalname || '').toLowerCase();
+    const allowedExt = new Set(['.mp4', '.mov', '.webm', '.mkv']);
+    if (!allowedExt.has(ext)) {
+      res.status(400).json({ error: '參考影片僅支援 MP4、MOV、WebM 或 MKV 格式' });
+      return;
+    }
+    const safeStem = path
+      .basename(req.file.originalname, ext)
+      .replace(/[^a-zA-Z0-9_-]+/g, '-')
+      .replace(/^-+|-+$/g, '')
+      .slice(0, 40) || 'reference-video';
+    const hash = crypto.createHash('sha256').update(req.file.buffer).digest('hex').slice(0, 10);
+    const fileName = `${safeStem}-${hash}${ext}`;
+    const filePath = path.join(REFERENCE_VIDEOS_DIR, fileName);
+    if (!fs.existsSync(filePath)) fs.writeFileSync(filePath, req.file.buffer);
+    res.json({
+      fileName,
+      originalName: path.basename(req.file.originalname),
+      workspacePath: `public/reference-videos/${fileName}`,
+      url: `/reference-videos/${encodeURIComponent(fileName)}`,
+      sizeBytes: req.file.size,
+    });
+  } catch (err) {
+    res.status(500).json({ error: err instanceof Error ? err.message : '參考影片上傳失敗' });
+  }
+});
+
 app.post('/api/music/upload', upload.single('file'), (req, res) => {
   try {
     if (!req.file) {
@@ -806,7 +1045,7 @@ app.post('/api/llm/illustrated-plan', async (req,res)=>{
   if(stream){res.set({'Content-Type':'application/x-ndjson; charset=utf-8','Cache-Control':'no-store','X-Accel-Buffering':'no'});res.flushHeaders();}
   try {
     const language=typeof req.body.language==='string'?req.body.language:undefined;
-    const plan=await generateIllustratedPlan(topic,duration,req.body.llmConfig,audience.trim(),models,event=>emit({type:'stage',event}),req.body.resume,req.body.redraw,language);
+    const plan=await generateIllustratedPlan(topic,duration,req.body.llmConfig,audience.trim(),models,event=>emit({type:'stage',event}),req.body.resume,req.body.redraw,language,req.body.videoTheme);
     if(stream){emit({type:'result',plan});res.end();}else res.json(plan);
   }catch(error){const message=error instanceof Error?error.message:'插畫分鏡生成失敗';if(stream){emit({type:'error',error:message});res.end();}else res.status(422).json({error:message});}
 });
@@ -1302,14 +1541,15 @@ app.post('/api/voice-profiles', upload.single('file'), (req, res) => {
 
 // Train / enroll a voice profile against the user's chosen TTS model (with local zero-shot fallback)
 app.post('/api/voice-profiles/:id/train', async (req, res) => {
+  let copiedSamplePath: string | null = null;
   try {
     const list = readVoiceProfiles();
-    const profile = list.find((p) => p.id === req.params.id);
-    if (!profile || !VOICE_SAMPLE_FILE_RE.test(profile.fileName)) {
+    const sourceProfile = list.find((p) => p.id === req.params.id);
+    if (!sourceProfile || !VOICE_SAMPLE_FILE_RE.test(sourceProfile.fileName)) {
       res.status(404).json({ error: '找不到此聲線' });
       return;
     }
-    const samplePath = path.join(VOICE_SAMPLES_DIR, profile.fileName);
+    const samplePath = path.join(VOICE_SAMPLES_DIR, sourceProfile.fileName);
     if (!fs.existsSync(samplePath)) {
       res.status(404).json({ error: '找不到聲線音檔' });
       return;
@@ -1323,6 +1563,8 @@ app.post('/api/voice-profiles/:id/train', async (req, res) => {
       mossTts,
       referenceText,
       language = DEFAULT_CONTENT_LANGUAGE,
+      createNew = false,
+      newName,
     } = req.body as {
       provider?: VoiceProfileProvider;
       openformosa?: { baseUrl?: string; apiKey?: string; model?: string; voice?: string };
@@ -1331,6 +1573,8 @@ app.post('/api/voice-profiles/:id/train', async (req, res) => {
       mossTts?: { baseUrl?: string; apiKey?: string; model?: string; voice?: string };
       referenceText?: string;
       language?: string;
+      createNew?: boolean;
+      newName?: string;
     };
 
     const chosenProvider: VoiceProfileProvider =
@@ -1343,7 +1587,7 @@ app.post('/api/voice-profiles/:id/train', async (req, res) => {
         : 'openformosa';
     const audioBase64 = fs.readFileSync(samplePath).toString('base64');
     const audioFormat = path.extname(samplePath).slice(1);
-    const refText = (typeof referenceText === 'string' && referenceText.trim()) || profile.referenceText || undefined;
+    const refText = (typeof referenceText === 'string' && referenceText.trim()) || sourceProfile.referenceText || undefined;
     const ttsLanguage = getContentLanguage(language).value;
 
     const modelName =
@@ -1354,6 +1598,34 @@ app.post('/api/voice-profiles/:id/train', async (req, res) => {
         : chosenProvider === 'moss-tts'
         ? mossTts?.model || 'OpenMOSS-Team/MOSS-TTS-v1.5'
         : openformosa?.model || 'OpenFormosa/BlueMagpie-TTS';
+
+    const providerShortName =
+      chosenProvider === 'ming-3.0'
+        ? 'Ming-3.0'
+        : chosenProvider === 'omnivoice'
+        ? 'OmniVoice'
+        : chosenProvider === 'moss-tts'
+        ? 'MOSS-TTS'
+        : 'OpenFormosa';
+
+    let targetProfile: VoiceProfile = sourceProfile;
+    if (createNew) {
+      const newId = crypto.randomBytes(8).toString('hex');
+      const newFileName = `${newId}.${audioFormat}`;
+      copiedSamplePath = path.join(VOICE_SAMPLES_DIR, newFileName);
+      fs.copyFileSync(samplePath, copiedSamplePath);
+      const fallbackName = `${sourceProfile.name} (${providerShortName})`.slice(0, 40);
+      targetProfile = {
+        id: newId,
+        name: cleanVoiceName(newName, fallbackName),
+        fileName: newFileName,
+        durationSec: sourceProfile.durationSec,
+        createdAt: new Date().toISOString(),
+        provider: chosenProvider,
+        trainingStatus: 'untrained',
+        referenceText: refText,
+      };
+    }
 
     let remoteVoiceId: string | undefined;
     let trainingStatus: VoiceProfile['trainingStatus'] = 'reference-only';
@@ -1392,8 +1664,8 @@ app.post('/api/voice-profiles/:id/train', async (req, res) => {
         const body =
           chosenProvider === 'ming-3.0'
             ? {
-                name: profile.name,
-                speaker_name: profile.name,
+                name: targetProfile.name,
+                speaker_name: targetProfile.name,
                 model: modelName,
                 language: ttsLanguage,
                 reference_audio: audioBase64,
@@ -1401,8 +1673,8 @@ app.post('/api/voice-profiles/:id/train', async (req, res) => {
                 ...(refText ? { reference_text: refText } : {}),
               }
             : {
-                voice_id: `${chosenProvider === 'omnivoice' ? 'ov' : 'bm'}-${profile.id}`,
-                name: profile.name,
+                voice_id: `${chosenProvider === 'omnivoice' ? 'ov' : 'bm'}-${targetProfile.id}`,
+                name: targetProfile.name,
                 model: modelName,
                 language: ttsLanguage,
                 audio: audioBase64,
@@ -1425,7 +1697,7 @@ app.post('/api/voice-profiles/:id/train', async (req, res) => {
             (typeof data.voice === 'string' && data.voice) ||
             (typeof data.id === 'string' && data.id) ||
             undefined;
-          remoteVoiceId = returnedId || `vp-${profile.id}`;
+          remoteVoiceId = returnedId || `vp-${targetProfile.id}`;
           trainingStatus = 'trained';
           trainingNote =
             (typeof data.note === 'string' && data.note) ||
@@ -1444,17 +1716,23 @@ app.post('/api/voice-profiles/:id/train', async (req, res) => {
       trainingNote = '尚未設定 TTS API 端點，已建立本地參考聲線（設定端點後合成時將自動附帶錄音）';
     }
 
-    profile.provider = chosenProvider;
-    profile.model = modelName;
-    profile.trainingStatus = trainingStatus;
-    profile.remoteVoiceId = remoteVoiceId;
-    profile.trainedAt = new Date().toISOString();
-    profile.trainingNote = trainingNote;
-    if (refText) profile.referenceText = refText;
+    targetProfile.provider = chosenProvider;
+    targetProfile.model = modelName;
+    targetProfile.trainingStatus = trainingStatus;
+    targetProfile.remoteVoiceId = remoteVoiceId;
+    targetProfile.trainedAt = new Date().toISOString();
+    targetProfile.trainingNote = trainingNote;
+    if (refText) targetProfile.referenceText = refText;
 
+    if (createNew) {
+      list.push(targetProfile);
+    }
     writeVoiceProfiles(list);
-    res.json({ ok: true, profile });
+    res.json({ ok: true, profile: targetProfile, createdNew: Boolean(createNew) });
   } catch (err) {
+    if (copiedSamplePath) {
+      fs.rmSync(copiedSamplePath, { force: true });
+    }
     res.status(500).json({ error: err instanceof Error ? err.message : '訓練聲線失敗' });
   }
 });

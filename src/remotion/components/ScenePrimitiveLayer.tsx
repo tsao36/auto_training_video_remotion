@@ -258,7 +258,7 @@ export const ScenePrimitiveLayer: React.FC<ScenePrimitiveLayerProps> = ({
       {showOverlay('multi-device-lineup') && (
         <FullSceneViewport>
           <div style={{ width: '100%', height: '100%', display: 'grid', placeItems: 'center' }}>
-            <MultiDeviceLineup scale={1.1} phone={{ label: 'Phone' }} tablet={{ label: 'Tablet' }} laptop={{ label: 'Laptop' }}>
+            <MultiDeviceLineup scale={1.1} tablet={{ label: 'Tablet' }} laptop={{ label: 'Laptop / PC' }}>
               <div style={{ width: '100%', height: '100%', padding: 16, color: '#F8FAFC', background: '#0F172A', fontSize: 18, fontWeight: 800 }}>
                 {activePoint}
               </div>

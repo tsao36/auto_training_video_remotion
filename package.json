@@ -6,15 +6,17 @@
   "scripts": {
     "dev": "concurrently -n \"WEB,API,TTS\" -c \"cyan,magenta,yellow\" \"npm run dev:client\" \"npm run dev:server\" \"npm run dev:tts\"",
     "dev:client": "vite",
-    "dev:server": "tsx watch server/index.ts",
+    "dev:server": "set NODE_USE_ENV_PROXY=1&&tsx watch server/index.ts",
     "dev:tts": "node server/startBlueMagpie.mjs",
+    "dev:modly": "cmd /c start-modly.bat",
     "build": "vite build",
     "remotion:studio": "remotion studio src/remotion/index.ts",
     "train:auto": "tsx scripts/auto-video.ts",
+    "mcp:video-tools": "node scripts/mcp-video-tools.mjs",
     "typecheck": "tsc --noEmit",
-    "test": "vitest run",
-    "test:coverage": "vitest run --coverage",
-    "test:watch": "vitest"
+    "test": "vitest run src server",
+    "test:coverage": "vitest run --coverage src server",
+    "test:watch": "vitest src server"
   },
   "dependencies": {
     "@github/copilot": "^1.0.117",

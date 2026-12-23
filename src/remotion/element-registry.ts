@@ -30,7 +30,7 @@ export const REMOTION_ELEMENT_REGISTRY: RemotionElementDefinition[] = [
   { id: 'arrow-annotate', label: 'Arrow Annotate', category: 'paths-shapes', kind: 'primitive', purpose: '從標註指向畫面區域', requiredData: '短標籤', sceneRuntime: true },
   { id: 'connector-lines', label: 'Connector Lines', category: 'paths-shapes', kind: 'primitive', purpose: '連接流程、架構或狀態節點', requiredData: '錨點與節點關係', sceneRuntime: true },
   { id: 'device-mockup-zoom', label: 'Device Mockup Zoom', category: 'maps-device', kind: 'scene', purpose: '展示裝置、儀表板或介面近景', requiredData: '標題；可選畫面圖片', sceneRuntime: true },
-  { id: 'multi-device-lineup', label: 'Multi Device Lineup', category: 'maps-device', kind: 'primitive', purpose: '比較手機、平板與筆電的內容呈現', requiredData: '各裝置標籤或摘要', sceneRuntime: true },
+  { id: 'multi-device-lineup', label: 'PC Device Lineup', category: 'maps-device', kind: 'primitive', purpose: '比較平板與筆電/桌上型 PC 的內容呈現', requiredData: '各裝置標籤或摘要', sceneRuntime: true },
   { id: 'card-stack-3d', label: 'Card Stack 3D', category: '3d', kind: 'scene', purpose: '以 3D 卡片呈現多項要點', requiredData: '3–7 個視覺要點', sceneRuntime: true, requiresGl: true },
   { id: 'text-extrude-3d', label: 'Text Extrude 3D', category: '3d', kind: 'scene', purpose: '以立體字揭示單一技術名詞', requiredData: '短字詞', sceneRuntime: true, requiresGl: true },
   { id: 'grain-gradient-bg', label: 'Grain Gradient Background', category: 'shaders', kind: 'primitive', purpose: '有質感的動態技術背景', requiredData: '色盤', sceneRuntime: true, requiresGl: true },

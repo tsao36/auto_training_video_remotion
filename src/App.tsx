@@ -1,10 +1,8 @@
 import {projectFrames, sceneTimeline, replaceTeachingMedia} from './utils/teachingTimeline';
-import {TeachingBeatEditor} from './components/TeachingBeatEditor';
-import {IllustratedReviewDialog} from './components/IllustratedReviewDialog';
 import {readIllustratedPlan,sceneCheckpoint,type StageEvent} from './utils/illustratedStages';
 import {illustratedRevision} from './utils/illustratedReview';
-import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Player, PlayerRef } from '@remotion/player';
+import { Suspense, lazy, useEffect, useMemo, useRef, useState } from 'react';
+import type { PlayerRef } from '@remotion/player';
 import {
   Activity,
   CheckCircle2,
@@ -36,19 +34,56 @@ import {
   Volume2,
   Wand2,
 } from 'lucide-react';
-import { SavedProjectsMenu } from './components/SavedProjectsMenu';
 import { ProjectDashboard } from './components/ProjectDashboard';
-import { VideoPlayerMode } from './components/VideoPlayerMode';
-import { AiPipelineReviewModal } from './components/AiPipelineReviewModal';
-import { PreviewStillsState, QualityPreviewModal } from './components/QualityPreviewModal';
-import { ScriptReviewModal } from './components/ScriptReviewModal';
-import { TechnicalTermsWhitelistModal } from './components/TechnicalTermsWhitelistModal';
-import { RemotionObjectManagerModal, type StudioObjectReplacement } from './components/RemotionObjectManagerModal';
-import { TtsProgressPanel } from './components/TtsProgressPanel';
-import { RecordedVoiceSubmission, VoiceRecorderModal } from './components/VoiceRecorderModal';
-import { LlmModelSelect } from './components/LlmModelSelect';
-import { TechTrainingVideo } from './remotion/TechTrainingVideo';
-import { resolveScene3dObjects } from './remotion/scenes/BlenderWifiStage';
+import type { PreviewStillsState } from './components/QualityPreviewModal';
+import type { StudioObjectReplacement } from './components/RemotionObjectManagerModal';
+import type { RecordedVoiceSubmission } from './components/VoiceRecorderModal';
+import {
+  addCharacterStudioAsset,
+  getCharacterStudioLibrary,
+  type CharacterRecord,
+} from './utils/characterStudioLibrary';
+import { resolveScene3dObjects } from './utils/scene3dResolver';
+
+const SavedProjectsMenu = lazy(() =>
+  import('./components/SavedProjectsMenu').then((m) => ({ default: m.SavedProjectsMenu }))
+);
+const VideoPlayerMode = lazy(() =>
+  import('./components/VideoPlayerMode').then((m) => ({ default: m.VideoPlayerMode }))
+);
+const AiPipelineReviewModal = lazy(() =>
+  import('./components/AiPipelineReviewModal').then((m) => ({ default: m.AiPipelineReviewModal }))
+);
+const QualityPreviewModal = lazy(() =>
+  import('./components/QualityPreviewModal').then((m) => ({ default: m.QualityPreviewModal }))
+);
+const ScriptReviewModal = lazy(() =>
+  import('./components/ScriptReviewModal').then((m) => ({ default: m.ScriptReviewModal }))
+);
+const TechnicalTermsWhitelistModal = lazy(() =>
+  import('./components/TechnicalTermsWhitelistModal').then((m) => ({ default: m.TechnicalTermsWhitelistModal }))
+);
+const RemotionObjectManagerModal = lazy(() =>
+  import('./components/RemotionObjectManagerModal').then((m) => ({ default: m.RemotionObjectManagerModal }))
+);
+const TtsProgressPanel = lazy(() =>
+  import('./components/TtsProgressPanel').then((m) => ({ default: m.TtsProgressPanel }))
+);
+const VoiceRecorderModal = lazy(() =>
+  import('./components/VoiceRecorderModal').then((m) => ({ default: m.VoiceRecorderModal }))
+);
+const LlmModelSelect = lazy(() =>
+  import('./components/LlmModelSelect').then((m) => ({ default: m.LlmModelSelect }))
+);
+const TeachingBeatEditor = lazy(() =>
+  import('./components/TeachingBeatEditor').then((m) => ({ default: m.TeachingBeatEditor }))
+);
+const IllustratedReviewDialog = lazy(() =>
+  import('./components/IllustratedReviewDialog').then((m) => ({ default: m.IllustratedReviewDialog }))
+);
+const RemotionPreviewPlayer = lazy(() =>
+  import('./components/RemotionPreviewPlayer').then((m) => ({ default: m.RemotionPreviewPlayer }))
+);
 import {
   DEFAULT_VIDEO_CAPTION_STYLE,
   DOMAIN_META,
@@ -95,9 +130,9 @@ import {
 } from './utils/captions';
 import { getSceneIndexAtFrame } from './utils/playerPlaylist';
 import { splitScriptIntoSentences } from './utils/sentenceEffects';
-import { buildProjectExportZip } from './utils/projectExport';
 import { saveSeriesTemplate } from './utils/seriesTemplates';
 import { getCharacterStudioObjectPaths, getStudioObjectSourceKey } from './utils/illustratedBoard';
+import { createStudioAssetPrompt, ensureStudioImageAssets, getStudioAssetEnglishName, getStudioAssetScriptMention, linkReusableStudioAssets } from './utils/studioAssetReuse';
 import {
   countApprovedScenes,
   invalidateSceneReviews,
@@ -465,6 +500,7 @@ export function App() {
         const response = await fetch(latestRender.outputUrl);
         if (response.ok) renderedVideo = await response.blob();
       }
+      const { buildProjectExportZip } = await import('./utils/projectExport');
       const blob = await buildProjectExportZip({ project, renderedVideo, latestRender });
       const url = URL.createObjectURL(blob);
       const anchor = document.createElement('a');
@@ -569,6 +605,8 @@ export function App() {
         const studioAsset = {
           id: asset.id,
           name: asset.name,
+          englishName: asset.englishName,
+          scriptMention: asset.scriptMention,
           category: asset.category || (prop.kind === 'object' ? 'item' : 'character'),
           style: asset.style,
           pose: asset.pose,
@@ -576,6 +614,7 @@ export function App() {
           hair: asset.hair,
           shirt: asset.shirt,
           accent: asset.accent,
+          artStyle: asset.artStyle,
           imageUrl: asset.imageUrl,
           modelUrl: asset.modelUrl,
         } as const;
@@ -1635,20 +1674,58 @@ export function App() {
           onOpenProject={handleSelectSavedProject}
           onOpenPlayer={(projectId) => void openPlayerMode(projectId)}
           onDeleteProject={handleDeleteSavedProject}
-          onIllustrate={async (topic,durationSeconds,audience,language,stageModels,onStage,history,sceneNumber,correction)=>{
+          onIllustrate={async (topic,durationSeconds,audience,language,stageModels,videoTheme,onStage,history,sceneNumber,correction)=>{
             if(renderState.active)throw Error('已有影片正在輸出，請等待完成。');
             const events:StageEvent[]=[...history];
             const redraw=sceneNumber===undefined?undefined:{sceneNumber,correction:correction || history.filter(event=>event.state==='error'&&event.sceneNumbers?.includes(sceneNumber)).at(-1)?.detail};
-            const response=await fetch('/api/llm/illustrated-plan',{method:'POST',headers:{'Content-Type':'application/json',Accept:'application/x-ndjson'},body:JSON.stringify({topic,durationSeconds,audience,language,stageModels,resume:sceneCheckpoint(history),redraw,llmConfig:project.llmConfig})});
+            const response=await fetch('/api/llm/illustrated-plan',{method:'POST',headers:{'Content-Type':'application/json',Accept:'application/x-ndjson'},body:JSON.stringify({topic,durationSeconds,audience,language,videoTheme,stageModels,resume:sceneCheckpoint(history),redraw,llmConfig:project.llmConfig})});
             const plan=await readIllustratedPlan(response,event=>{events.push(event);onStage(event);});
             if(!Array.isArray(plan.scenes)||!plan.scenes.length||plan.scenes.some((scene:TrainingProject['scenes'][number])=>!scene?.illustratedBoard?.scenery?.length||!scene.illustratedBoard.props?.length))throw Error('插畫分鏡不完整，未建立專案。請重新生成。');
             if(redraw)return;
             const draft=applyTtsSettings(createEmptyProject('debug-logic'),loadTtsSettings(),{preserveCustomVoice:true});
-            const illustrated:TrainingProject={...draft,title:plan.title,topic,subtitle:topic,language,illustratedReview:{audience:plan.audience,stageModels,events:events.map(({board,scriptPreview,sample,...entry})=>entry)},brief:{audience:plan.audience,objective:topic,sourceUrls:[]},scenes:plan.scenes,targetDurationSeconds:durationSeconds,ttsDeferred:true};
-            const report=evaluateProjectQuality(illustrated,{requireAudio:false});
+            const illustrated:TrainingProject={...draft,title:plan.title,topic,subtitle:topic,language,videoTheme,illustratedReview:{audience:plan.audience,stageModels,events:events.map(({board,scriptPreview,sample,...entry})=>entry)},brief:{audience:plan.audience,objective:topic,sourceUrls:[]},scenes:plan.scenes,targetDurationSeconds:durationSeconds,ttsDeferred:true};
+            const preparedAssets = await ensureStudioImageAssets(illustrated, getCharacterStudioLibrary(), async (usage, artStyle) => {
+              const response = await fetch('/api/characters/generate-image', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                  model: 'gpt-image-2',
+                  prompt: createStudioAssetPrompt(usage, artStyle),
+                  llmConfig: {
+                    provider: 'intel-gnai',
+                    baseUrl: DEFAULT_GNAI_CONFIG.baseUrl,
+                    apiKey: gnaiImageApiKey,
+                    model: DEFAULT_GNAI_CONFIG.model,
+                  },
+                }),
+              });
+              const data = await response.json() as { url?: string; error?: string };
+              if (!response.ok || !data.url) throw Error(`${usage.label}：${data.error || '物件圖片生成失敗'}`);
+              const asset: CharacterRecord = {
+                id: `generated-${crypto.randomUUID()}`,
+                name: `${usage.label} AI 素材`.slice(0, 40),
+                englishName: getStudioAssetEnglishName(usage),
+                scriptMention: getStudioAssetScriptMention(usage),
+                role: `跨專案共享${usage.kind === 'character' ? '角色' : '物件'}素材`,
+                category: usage.kind === 'character' ? 'character' : 'item',
+                style: 'uploaded',
+                pose: 'standing',
+                skin: '#C98E69',
+                hair: '#45302B',
+                shirt: '#427D78',
+                accent: '#22D3EE',
+                artStyle,
+                imageUrl: data.url,
+              };
+              addCharacterStudioAsset(asset);
+              return asset;
+            });
+            const sharedAssets=linkReusableStudioAssets(illustrated,preparedAssets.assets);
+            const report=evaluateProjectQuality(sharedAssets.project,{requireAudio:false});
             if(report.errorCount)throw Error(report.issues.filter(issue=>issue.level==='error').map(issue=>issue.message).join('；'));
-            await saveProjectToDisk(illustrated,false,true);
-            setProject(illustrated);setSelectedSceneIdx(0);setView('editor');
+            await saveProjectToDisk(sharedAssets.project,false,true);
+            setProject(sharedAssets.project);setSelectedSceneIdx(0);setView('editor');
+            if(sharedAssets.linkedCount) setAiNotice(`已生成 ${preparedAssets.generated.length} 個新圖片、重用 ${preparedAssets.reused.length} 個既有圖片，並套用 ${sharedAssets.linkedCount} 個 Character Studio 共享資產。`);
             setIllustratedReviewOpen(true);
           }}
           onImportPackage={importProjectPackage}
@@ -1674,18 +1751,35 @@ export function App() {
 
   if (view === 'player') {
     return (
-      <VideoPlayerMode
-        projects={savedProjects}
-        loading={savedProjectsLoading}
-        initialProjectId={playerInitialProjectId}
-        onRefresh={() => void fetchSavedProjects()}
-        onBackToDashboard={() => void goToDashboard()}
-        onEditProject={handleSelectSavedProject}
-      />
+      <Suspense
+        fallback={
+          <div className="h-screen w-screen flex items-center justify-center bg-[#0E0D0C] text-slate-300 gap-2 text-sm">
+            <Loader2 className="w-4 h-4 animate-spin text-cyan-400" />
+            <span>載入播放器中…</span>
+          </div>
+        }
+      >
+        <VideoPlayerMode
+          projects={savedProjects}
+          loading={savedProjectsLoading}
+          initialProjectId={playerInitialProjectId}
+          onRefresh={() => void fetchSavedProjects()}
+          onBackToDashboard={() => void goToDashboard()}
+          onEditProject={handleSelectSavedProject}
+        />
+      </Suspense>
     );
   }
 
   return (
+    <Suspense
+      fallback={
+        <div className="h-screen w-screen flex items-center justify-center bg-[#0E0D0C] text-slate-300 gap-2 text-sm">
+          <Loader2 className="w-4 h-4 animate-spin text-cyan-400" />
+          <span>載入編輯器中…</span>
+        </div>
+      }
+    >
     <div className="h-screen w-screen flex flex-col bg-[#0E0D0C] text-slate-100 overflow-hidden select-none">
       {/* Top Studio Header */}
       <header className="h-14 shrink-0 border-b border-slate-800/90 bg-[#151310] px-4 flex items-center justify-between gap-4">
@@ -2311,31 +2405,31 @@ export function App() {
               className="relative w-full max-w-5xl rounded-xl overflow-hidden border border-slate-800 shadow-2xl bg-black"
               style={{ aspectRatio: '16 / 9', maxHeight: '100%', minHeight: 0 }}
             >
-              <Player
-                ref={playerRef}
-                component={TechTrainingVideo as unknown as React.FC<Record<string, unknown>>}
-                inputProps={{
-                  projectTitle: project.title,
-                  scenes: project.scenes,
-                  audioBaseUrl: '',
-                  captionStyle: project.captionStyle,
-                  videoTheme: project.videoTheme,
-                  backgroundMusic: project.backgroundMusic,
-                  technicalTermsWhitelist: project.technicalTermsWhitelist?.terms ?? [],
-                  scene3dMode: project.scene3dMode ?? 'procedural',
-                  language: project.language,
-                }}
-                durationInFrames={totalFrames}
-                fps={VIDEO_FPS}
-                compositionWidth={1920}
-                compositionHeight={1080}
-                style={{ position: 'absolute', inset: 0, width: '100%', height: '100%' }}
-                controls={false}
-                clickToPlay
-                bufferStateDelayInMilliseconds={250}
-                defaultPremountInSeconds={2}
-                showPosterWhenBuffering
-              />
+              <Suspense
+                fallback={
+                  <div className="absolute inset-0 flex items-center justify-center bg-black text-slate-300 gap-2 text-xs">
+                    <Loader2 className="w-4 h-4 animate-spin text-cyan-400" />
+                    <span>載入 Remotion 預覽播放器…</span>
+                  </div>
+                }
+              >
+                <RemotionPreviewPlayer
+                  ref={playerRef}
+                  inputProps={{
+                    projectTitle: project.title,
+                    scenes: project.scenes,
+                    audioBaseUrl: '',
+                    captionStyle: project.captionStyle,
+                    videoTheme: project.videoTheme,
+                    backgroundMusic: project.backgroundMusic,
+                    technicalTermsWhitelist: project.technicalTermsWhitelist?.terms ?? [],
+                    scene3dMode: project.scene3dMode ?? 'procedural',
+                    language: project.language,
+                  }}
+                  durationInFrames={totalFrames}
+                  fps={VIDEO_FPS}
+                />
+              </Suspense>
               {isTtsRendering && (
                 <div
                   role="status"
@@ -3698,98 +3792,110 @@ export function App() {
         </aside>
       </div>
 
-      <QualityPreviewModal
-        isOpen={qualityModal.open}
-        initialTab={qualityModal.tab}
-        onClose={() => setQualityModal((prev) => ({ ...prev, open: false, renderReview: undefined }))}
-        qualityReport={qualityReport}
-        renderReviewActive={qualityModal.renderReview !== undefined}
-        onContinueRender={qualityReport.errorCount > 0 ? undefined : () => {
-          const previewOnlySceneIndex = qualityModal.renderReview ?? undefined;
-          setQualityModal((current) => ({ ...current, open: false, renderReview: undefined }));
-          continueRenderAfterQuality(previewOnlySceneIndex, project);
-        }}
-        stillsState={stillsState}
-        onGenerateStills={requestPreviewStills}
-        onJumpToScene={(idx) => {
-          setSelectedSceneIdx(idx);
-          const frameOffset = project.scenes
-            .slice(0, idx)
-            .reduce((sum, s) => sum + sceneTimeline(s, VIDEO_FPS).frames, 0);
-          playerRef.current?.seekTo(frameOffset);
-        }}
-      />
+      <Suspense fallback={null}>
+        {qualityModal.open && (
+          <QualityPreviewModal
+            isOpen={qualityModal.open}
+            initialTab={qualityModal.tab}
+            onClose={() => setQualityModal((prev) => ({ ...prev, open: false, renderReview: undefined }))}
+            qualityReport={qualityReport}
+            renderReviewActive={qualityModal.renderReview !== undefined}
+            onContinueRender={qualityReport.errorCount > 0 ? undefined : () => {
+              const previewOnlySceneIndex = qualityModal.renderReview ?? undefined;
+              setQualityModal((current) => ({ ...current, open: false, renderReview: undefined }));
+              continueRenderAfterQuality(previewOnlySceneIndex, project);
+            }}
+            stillsState={stillsState}
+            onGenerateStills={requestPreviewStills}
+            onJumpToScene={(idx) => {
+              setSelectedSceneIdx(idx);
+              const frameOffset = project.scenes
+                .slice(0, idx)
+                .reduce((sum, s) => sum + sceneTimeline(s, VIDEO_FPS).frames, 0);
+              playerRef.current?.seekTo(frameOffset);
+            }}
+          />
+        )}
 
-      <AiPipelineReviewModal
-        isOpen={isAiPipelineOpen}
-        onClose={() => setIsAiPipelineOpen(false)}
-        project={project}
-        onApplyProject={(nextProject) => {
-          setProject({ ...nextProject, technicalTermsWhitelist: undefined });
-          setSelectedSceneIdx(0);
-          playerRef.current?.seekTo(0);
-          void saveProjectToDisk({ ...nextProject, technicalTermsWhitelist: undefined }, false);
-        }}
-      />
+        {isAiPipelineOpen && (
+          <AiPipelineReviewModal
+            isOpen={isAiPipelineOpen}
+            onClose={() => setIsAiPipelineOpen(false)}
+            project={project}
+            onApplyProject={(nextProject) => {
+              setProject({ ...nextProject, technicalTermsWhitelist: undefined });
+              setSelectedSceneIdx(0);
+              playerRef.current?.seekTo(0);
+              void saveProjectToDisk({ ...nextProject, technicalTermsWhitelist: undefined }, false);
+            }}
+          />
+        )}
 
-      <TechnicalTermsWhitelistModal
-        isOpen={isTechnicalTermsOpen}
-        project={project}
-        renderLabel={pendingTechnicalTermsAction?.type === 'stills'
-          ? '場景預覽'
-          : pendingTechnicalTermsAction?.type === 'render'
-          ? pendingTechnicalTermsAction.previewOnlySceneIndex !== undefined
-            ? '單幕輸出'
-            : '完整影片輸出'
-          : undefined}
-        onClose={() => {
-          setIsTechnicalTermsOpen(false);
-          setPendingTechnicalTermsAction(null);
-        }}
-        onApprove={approveTechnicalTerms}
-      />
+        {isTechnicalTermsOpen && (
+          <TechnicalTermsWhitelistModal
+            isOpen={isTechnicalTermsOpen}
+            project={project}
+            renderLabel={pendingTechnicalTermsAction?.type === 'stills'
+              ? '場景預覽'
+              : pendingTechnicalTermsAction?.type === 'render'
+              ? pendingTechnicalTermsAction.previewOnlySceneIndex !== undefined
+                ? '單幕輸出'
+                : '完整影片輸出'
+              : undefined}
+            onClose={() => {
+              setIsTechnicalTermsOpen(false);
+              setPendingTechnicalTermsAction(null);
+            }}
+            onApprove={approveTechnicalTerms}
+          />
+        )}
 
-      {illustratedReviewOpen && <IllustratedReviewDialog project={project} onClose={()=>setIllustratedReviewOpen(false)} onRecreateScene={async(index)=>{
-        const recreated=await regenerateSceneWithAi(index,'custom-tweak','重新建立一版清楚、有因果動作且適合此旁白的插畫分鏡；保留旁白、角色與場景連續性。');
-        if(!recreated)throw Error('重新建立此幕失敗，原分鏡未變更。');
-      }} onApprove={async()=>{
-        const report=evaluateProjectQuality(project,{requireAudio:false});
-        if(report.errorCount)throw Error(report.issues.filter(issue=>issue.level==='error').map(issue=>issue.message).join('；'));
-        const approved={...project,illustratedReview:{...project.illustratedReview,audience:project.illustratedReview?.audience||project.brief?.audience||'入門學習者'}};
-        const current={...approved,illustratedReview:{...approved.illustratedReview,approvedRevision:await illustratedRevision(approved)}};
-        await saveProjectToDisk(current,false,true);
-        setProject(current);setIllustratedReviewOpen(false);setAiNotice('全部分鏡已核准。可按輸出影片開始渲染。');
-      }}/>}
-      <ScriptReviewModal
-        isOpen={isScriptReviewOpen}
-        onClose={() => setIsScriptReviewOpen(false)}
-        projectTitle={project.title}
-        scenes={project.scenes}
-        onEditScene={(idx) => {
-          setIsScriptReviewOpen(false);
-          setInspectorTab('script-tts');
-          jumpToScene(idx);
-        }}
-        onUpdateReview={updateSceneReview}
-        onPreviewScene={(idx) => {
-          setIsScriptReviewOpen(false);
-          jumpToScene(idx);
-          requestRender(idx);
-        }}
-      />
+        {illustratedReviewOpen && <IllustratedReviewDialog project={project} onClose={()=>setIllustratedReviewOpen(false)} onRecreateScene={async(index)=>{
+          const recreated=await regenerateSceneWithAi(index,'custom-tweak','重新建立一版清楚、有因果動作且適合此旁白的插畫分鏡；保留旁白、角色與場景連續性。');
+          if(!recreated)throw Error('重新建立此幕失敗，原分鏡未變更。');
+        }} onApprove={async()=>{
+          const report=evaluateProjectQuality(project,{requireAudio:false});
+          if(report.errorCount)throw Error(report.issues.filter(issue=>issue.level==='error').map(issue=>issue.message).join('；'));
+          const approved={...project,illustratedReview:{...project.illustratedReview,audience:project.illustratedReview?.audience||project.brief?.audience||'入門學習者'}};
+          const current={...approved,illustratedReview:{...approved.illustratedReview,approvedRevision:await illustratedRevision(approved)}};
+          await saveProjectToDisk(current,false,true);
+          setProject(current);setIllustratedReviewOpen(false);setAiNotice('全部分鏡已核准。可按輸出影片開始渲染。');
+        }}/>}
 
-      {isObjectManagerOpen && (
-        <RemotionObjectManagerModal
-          projectTitle={project.title}
-          scenes={project.scenes}
-          gnaiImageApiKey={gnaiImageApiKey}
-          saving={savingProject}
-          onClose={() => setIsObjectManagerOpen(false)}
-          onSave={saveStudioObjectReplacements}
-        />
-      )}
+        {isScriptReviewOpen && (
+          <ScriptReviewModal
+            isOpen={isScriptReviewOpen}
+            onClose={() => setIsScriptReviewOpen(false)}
+            projectTitle={project.title}
+            scenes={project.scenes}
+            onEditScene={(idx) => {
+              setIsScriptReviewOpen(false);
+              setInspectorTab('script-tts');
+              jumpToScene(idx);
+            }}
+            onUpdateReview={updateSceneReview}
+            onPreviewScene={(idx) => {
+              setIsScriptReviewOpen(false);
+              jumpToScene(idx);
+              requestRender(idx);
+            }}
+          />
+        )}
+
+        {isObjectManagerOpen && (
+          <RemotionObjectManagerModal
+            projectTitle={project.title}
+            scenes={project.scenes}
+            gnaiImageApiKey={gnaiImageApiKey}
+            saving={savingProject}
+            onClose={() => setIsObjectManagerOpen(false)}
+            onSave={saveStudioObjectReplacements}
+          />
+        )}
+      </Suspense>
 
     </div>
+    </Suspense>
   );
 }
 

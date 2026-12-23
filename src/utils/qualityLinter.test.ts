@@ -52,6 +52,28 @@ describe('evaluateProjectQuality', () => {
     expect(report.warningCount).toBe(0);
   });
 
+  it('requires concrete 3D coverage and abstract Remotion direction', () => {
+    const abstractScene = (index: number) => makeScene({
+      id: `abstract-${index}`,
+      index,
+      diagramData: {
+        modelScene: {
+          preset: 'abstract-3d',
+          visualMode: 'abstract-remotion',
+        },
+      },
+    });
+    const report = evaluateProjectQuality({
+      title: 'Visual direction check',
+      language: 'zh-TW',
+      scene3dMode: 'blender-models',
+      scenes: Array.from({ length: 5 }, (_, index) => abstractScene(index)),
+    });
+
+    expect(report.issues.map((issue) => issue.code)).toContain('concrete-3d-share-low');
+    expect(report.issues.map((issue) => issue.code)).toContain('abstract-remotion-elements-missing');
+  });
+
   it('warns when Scene 2 promises three learning items but the script or visuals only provide two', () => {
     const report = evaluateProjectQuality({
       title: 'Wi-Fi Handshake',

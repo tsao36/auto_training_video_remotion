@@ -275,8 +275,6 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
   const formatTime = (s: number) =>
     `${String(Math.floor(s / 60)).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`;
 
-  const progressPct = Math.min(100, Math.max(0, (globalFrame / Math.max(1, totalFrames)) * 100));
-
   // Beat-synchronized subtitle computation
   const effectiveDurationSec =
     scene.tts?.actualDurationSec && scene.tts.actualDurationSec > 0
@@ -587,19 +585,18 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
             style={{
               position: 'relative',
               overflow: 'hidden',
-              backgroundColor: isAmberExplainer
-                ? 'transparent'
-                : theme.captionSurface.replace(/\.[0-9]+\)/, `.${Math.round(captionBackgroundOpacity * 100)})`),
-              border: isAmberExplainer ? 0 : `1px solid ${accent}44`,
-              borderRadius: isAmberExplainer ? 0 : 8,
-              padding: isAmberExplainer ? '4px 20px 8px' : '10px 26px 12px',
+              backgroundColor: `rgba(7, 7, 7, ${captionBackgroundOpacity})`,
+              border: `1px solid ${accent}44`,
+              borderRadius: 8,
+              padding: '10px 26px 12px',
               color: '#F1F5F9',
               fontSize: captionFontSize,
               fontWeight: captionFontWeight,
               lineHeight: 1.38,
               textAlign: 'center',
               maxWidth: captionMaxWidth,
-              boxShadow: isAmberExplainer ? 'none' : `0 10px 32px rgba(0, 0, 0, 0.55), 0 0 20px ${accent}18`,
+              overflowWrap: 'anywhere',
+              boxShadow: `0 10px 32px rgba(0, 0, 0, 0.55), 0 0 20px ${accent}18`,
               fontFamily: theme.titleFontFamily,
             }}
           >
@@ -617,26 +614,6 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
         </div>
       )}
 
-      {/* Bottom master progress is intentionally absent from the editorial caption layout. */}
-      {!isAmberExplainer && <div
-        style={{
-          position: 'absolute',
-          bottom: 0,
-          left: 0,
-          right: 0,
-          height: 6,
-          backgroundColor: 'rgba(30, 41, 59, 0.8)',
-          zIndex: 30,
-        }}
-      >
-        <div
-          style={{
-            width: `${progressPct}%`,
-            height: '100%',
-            background: `linear-gradient(90deg, ${meta.secondaryColor}, ${accent})`,
-          }}
-        />
-      </div>}
     </AbsoluteFill>
   );
 };

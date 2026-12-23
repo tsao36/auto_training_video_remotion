@@ -6,6 +6,17 @@ import {
   VoiceProfileProvider,
 } from '../types/training';
 
+async function fetchVoiceApi(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
+  try {
+    return await fetch(input, init);
+  } catch (err) {
+    if (err instanceof TypeError) {
+      throw new Error('無法連線至本地開發伺服器或 API 服務（請確認已啟動 npm run dev / start.bat，且目前頁面位址正確）');
+    }
+    throw err;
+  }
+}
+
 async function parseOrThrow<T>(resp: Response, fallbackMsg: string): Promise<T> {
   const data = await resp.json().catch(() => ({}));
   if (!resp.ok) throw new Error((data as { error?: string }).error || fallbackMsg);
@@ -13,7 +24,7 @@ async function parseOrThrow<T>(resp: Response, fallbackMsg: string): Promise<T> 
 }
 
 export async function listVoiceProfiles(): Promise<VoiceProfile[]> {
-  const resp = await fetch('/api/voice-profiles');
+  const resp = await fetchVoiceApi('/api/voice-profiles');
   return (await parseOrThrow<{ profiles: VoiceProfile[] }>(resp, '無法載入聲線列表')).profiles;
 }
 
@@ -33,7 +44,7 @@ export async function createVoiceProfile(
   if (options.provider) form.append('provider', options.provider);
   if (options.referenceText?.trim()) form.append('referenceText', options.referenceText.trim());
   form.append('file', file);
-  const resp = await fetch('/api/voice-profiles', { method: 'POST', body: form });
+  const resp = await fetchVoiceApi('/api/voice-profiles', { method: 'POST', body: form });
   return (await parseOrThrow<{ profile: VoiceProfile }>(resp, '上傳失敗')).profile;
 }
 
@@ -47,9 +58,11 @@ export async function trainVoiceProfile(
     mossTts?: TtsEngineConfig['mossTts'];
     referenceText?: string;
     language?: ContentLanguage;
+    createNew?: boolean;
+    newName?: string;
   }
 ): Promise<VoiceProfile> {
-  const resp = await fetch(`/api/voice-profiles/${id}/train`, {
+  const resp = await fetchVoiceApi(`/api/voice-profiles/${id}/train`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(params),
@@ -58,7 +71,7 @@ export async function trainVoiceProfile(
 }
 
 export async function renameVoiceProfile(id: string, name: string): Promise<VoiceProfile> {
-  const resp = await fetch(`/api/voice-profiles/${id}`, {
+  const resp = await fetchVoiceApi(`/api/voice-profiles/${id}`, {
     method: 'PATCH',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ name }),
@@ -67,7 +80,7 @@ export async function renameVoiceProfile(id: string, name: string): Promise<Voic
 }
 
 export async function deleteVoiceProfile(id: string): Promise<void> {
-  const resp = await fetch(`/api/voice-profiles/${id}`, { method: 'DELETE' });
+  const resp = await fetchVoiceApi(`/api/voice-profiles/${id}`, { method: 'DELETE' });
   await parseOrThrow(resp, '刪除失敗');
 }
 
@@ -105,7 +118,7 @@ export async function synthesizeVoicePreview(
     mossTts?: TtsEngineConfig['mossTts'];
   }
 ): Promise<VoicePreviewResult> {
-  const resp = await fetch('/api/tts/synthesize', {
+  const resp = await fetchVoiceApi('/api/tts/synthesize', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
