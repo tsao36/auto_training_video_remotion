@@ -317,7 +317,7 @@ export const ProjectDashboard: React.FC<ProjectDashboardProps> = ({
           <div role="tablist" aria-label="總覽分頁" className="flex items-center gap-1 overflow-x-auto border-b border-slate-800">
             {([
               { key: 'projects', label: '專案', icon: <FolderOpen className="w-3.5 h-3.5" /> },
-              { key: 'reference-prompt', label: '參考影片 Prompt', icon: <Film className="w-3.5 h-3.5" /> },
+              { key: 'reference-prompt', label: 'Video Agent Brief', icon: <Film className="w-3.5 h-3.5" /> },
               { key: 'characters', label: '角色工作室', icon: <UserRound className="w-3.5 h-3.5" /> },
               { key: 'voices', label: 'TTS 聲線工作室', icon: <Mic className="w-3.5 h-3.5" /> },
               { key: 'playground', label: 'Remotion Playground', icon: <Sparkles className="w-3.5 h-3.5" /> },

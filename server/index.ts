@@ -52,6 +52,7 @@ import {
   getRemotionCreateJob,
   readRemotionCreatePrompt,
 } from './remotionCreateJobs';
+import { createReferenceVideoHandoff } from './referenceVideoHandoff';
 import { ensurePoppingTechnicalTermsPrimitive, generateCaptionsFromScript } from '../src/utils/captions';
 import {
   alignMetaphorWithScript,
@@ -514,6 +515,15 @@ app.post('/api/projects', (req, res) => {
     res.json({ record, summary: toProjectSummary(record) });
   } catch (err) {
     res.status(500).json({ error: err instanceof Error ? err.message : '儲存專案失敗' });
+  }
+});
+
+app.post('/api/reference-video/handoffs', (req, res) => {
+  try {
+    const handoff = createReferenceVideoHandoff(req.body, ROOT_DIR);
+    res.status(201).json({ handoff });
+  } catch (err) {
+    res.status(400).json({ error: err instanceof Error ? err.message : '建立 Agent 交接檔失敗' });
   }
 });
 
@@ -1035,7 +1045,7 @@ app.post('/api/music/upload', upload.single('file'), (req, res) => {
 app.post('/api/llm/illustrated-plan', async (req,res)=>{
   const topic=typeof req.body.topic==='string'?req.body.topic.trim():'';
   const duration=Number(req.body.durationSeconds??300);
-  if(topic.length<2||topic.length>240||![30,60,300,600].includes(duration)){res.status(400).json({error:'主題需為 2–240 字，時長請選 30、60、300 或 600 秒。'});return;}
+  if(topic.length<2||topic.length>240||!Number.isFinite(duration)||duration<5||duration>1800){res.status(400).json({error:'主題需為 2–240 字，時長需介於 5–1800 秒。'});return;}
   const audience=req.body.audience??'';
   if(typeof audience!=='string'||audience.length>120){res.status(400).json({error:'目標觀眾限 120 字。'});return;}
   const models=req.body.stageModels??{};
