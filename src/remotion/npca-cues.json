@@ -1,0 +1,442 @@
+[
+  [
+    {
+      "text": "Watch the ping reading on this Wi-Fi 8 monitor.",
+      "startMs": 442,
+      "endMs": 3972,
+      "timestampMs": null,
+      "confidence": null
+    },
+    {
+      "text": "With the primary busy, it shows 49 milliseconds.",
+      "startMs": 4457,
+      "endMs": 10335,
+      "timestampMs": null,
+      "confidence": null
+    },
+    {
+      "text": "Now look again. The red band is still there.",
+      "startMs": 10819,
+      "endMs": 15393,
+      "timestampMs": null,
+      "confidence": null
+    },
+    {
+      "text": "But the ping reading is back to 2 milliseconds.",
+      "startMs": 15877,
+      "endMs": 19320,
+      "timestampMs": null,
+      "confidence": null
+    },
+    {
+      "text": "What changed? The radio has another way in.",
+      "startMs": 19804,
+      "endMs": 24639,
+      "timestampMs": null,
+      "confidence": null
+    },
+    {
+      "text": "We call it non-primary channel access, or NPCA.",
+      "startMs": 25123,
+      "endMs": 29958,
+      "timestampMs": null,
+      "confidence": null
+    }
+  ],
+  [
+    {
+      "text": "Start with the highway on the left of this board.",
+      "startMs": 739,
+      "endMs": 4704,
+      "timestampMs": null,
+      "confidence": null
+    },
+    {
+      "text": "Several lanes are open, but look at the entrance.",
+      "startMs": 5783,
+      "endMs": 11052,
+      "timestampMs": null,
+      "confidence": null
+    },
+    {
+      "text": "Every car in the queue needs that same ramp.",
+      "startMs": 12130,
+      "endMs": 15487,
+      "timestampMs": null,
+      "confidence": null
+    },
+    {
+      "text": "Now follow the blue cars on the right.",
+      "startMs": 16565,
+      "endMs": 19835,
+      "timestampMs": null,
+      "confidence": null
+    },
+    {
+      "text": "A temporary entrance lets them bypass the queue.",
+      "startMs": 20913,
+      "endMs": 24443,
+      "timestampMs": null,
+      "confidence": null
+    },
+    {
+      "text": "The road stayed the same width. Access changed.",
+      "startMs": 25522,
+      "endMs": 29661,
+      "timestampMs": null,
+      "confidence": null
+    }
+  ],
+  [
+    {
+      "text": "On a wireless network, the entrance is a channel.",
+      "startMs": 254,
+      "endMs": 4507,
+      "timestampMs": null,
+      "confidence": null
+    },
+    {
+      "text": "Normally, devices contend on the primary channel.",
+      "startMs": 4761,
+      "endMs": 8580,
+      "timestampMs": null,
+      "confidence": null
+    },
+    {
+      "text": "A nearby network can keep that channel busy.",
+      "startMs": 8833,
+      "endMs": 14043,
+      "timestampMs": null,
+      "confidence": null
+    },
+    {
+      "text": "Even if other channels are clear, a packet may wait.",
+      "startMs": 14297,
+      "endMs": 19942,
+      "timestampMs": null,
+      "confidence": null
+    },
+    {
+      "text": "With NPCA, compatible devices have another option.",
+      "startMs": 20196,
+      "endMs": 25580,
+      "timestampMs": null,
+      "confidence": null
+    },
+    {
+      "text": "They can contend on a designated alternate channel.",
+      "startMs": 25833,
+      "endMs": 30000,
+      "timestampMs": null,
+      "confidence": null
+    }
+  ],
+  [
+    {
+      "text": "Now find the bandwidth view on the lab monitor.",
+      "startMs": 391,
+      "endMs": 4348,
+      "timestampMs": null,
+      "confidence": null
+    },
+    {
+      "text": "This test uses 160 megahertz, unlike the drawing.",
+      "startMs": 4739,
+      "endMs": 10696,
+      "timestampMs": null,
+      "confidence": null
+    },
+    {
+      "text": "Count eight rows of 20 megahertz each.",
+      "startMs": 11087,
+      "endMs": 15130,
+      "timestampMs": null,
+      "confidence": null
+    },
+    {
+      "text": "The lower four form the primary 80 megahertz.",
+      "startMs": 15522,
+      "endMs": 20174,
+      "timestampMs": null,
+      "confidence": null
+    },
+    {
+      "text": "Find row three. That is our primary channel.",
+      "startMs": 20565,
+      "endMs": 25043,
+      "timestampMs": null,
+      "confidence": null
+    },
+    {
+      "text": "The upper four rows are the other half of this link.",
+      "startMs": 25435,
+      "endMs": 30000,
+      "timestampMs": null,
+      "confidence": null
+    }
+  ],
+  [
+    {
+      "text": "Before we change anything, check the switch.",
+      "startMs": 739,
+      "endMs": 4096,
+      "timestampMs": null,
+      "confidence": null
+    },
+    {
+      "text": "The device supports NPCA, but the switch is off.",
+      "startMs": 5174,
+      "endMs": 10270,
+      "timestampMs": null,
+      "confidence": null
+    },
+    {
+      "text": "Next, look at the ping trace in the middle.",
+      "startMs": 11348,
+      "endMs": 15139,
+      "timestampMs": null,
+      "confidence": null
+    },
+    {
+      "text": "Ping measures the time for a round trip.",
+      "startMs": 16217,
+      "endMs": 20096,
+      "timestampMs": null,
+      "confidence": null
+    },
+    {
+      "text": "Here the display reads 2 milliseconds.",
+      "startMs": 21174,
+      "endMs": 24791,
+      "timestampMs": null,
+      "confidence": null
+    },
+    {
+      "text": "Keep that number in mind as traffic builds.",
+      "startMs": 25870,
+      "endMs": 29661,
+      "timestampMs": null,
+      "confidence": null
+    }
+  ],
+  [
+    {
+      "text": "Watch the lower half of the bandwidth display.",
+      "startMs": 826,
+      "endMs": 4443,
+      "timestampMs": null,
+      "confidence": null
+    },
+    {
+      "text": "The red area spreads across the primary block.",
+      "startMs": 5696,
+      "endMs": 9574,
+      "timestampMs": null,
+      "confidence": null
+    },
+    {
+      "text": "The legend attributes red to other traffic.",
+      "startMs": 10826,
+      "endMs": 14617,
+      "timestampMs": null,
+      "confidence": null
+    },
+    {
+      "text": "Notice how much of the upper block stays gray.",
+      "startMs": 15870,
+      "endMs": 19400,
+      "timestampMs": null,
+      "confidence": null
+    },
+    {
+      "text": "Now follow the line as the ping values fluctuate.",
+      "startMs": 20652,
+      "endMs": 24617,
+      "timestampMs": null,
+      "confidence": null
+    },
+    {
+      "text": "A packet can spend time waiting before it travels.",
+      "startMs": 25870,
+      "endMs": 29574,
+      "timestampMs": null,
+      "confidence": null
+    }
+  ],
+  [
+    {
+      "text": "Pause here and read the number above the graph.",
+      "startMs": 232,
+      "endMs": 4116,
+      "timestampMs": null,
+      "confidence": null
+    },
+    {
+      "text": "This sample shows 49 milliseconds with NPCA off.",
+      "startMs": 4348,
+      "endMs": 9536,
+      "timestampMs": null,
+      "confidence": null
+    },
+    {
+      "text": "Look back along the line. The samples vary widely.",
+      "startMs": 9768,
+      "endMs": 15913,
+      "timestampMs": null,
+      "confidence": null
+    },
+    {
+      "text": "One high point even crosses 100 milliseconds.",
+      "startMs": 16145,
+      "endMs": 20290,
+      "timestampMs": null,
+      "confidence": null
+    },
+    {
+      "text": "So 49 is a snapshot, not the average delay.",
+      "startMs": 20522,
+      "endMs": 24319,
+      "timestampMs": null,
+      "confidence": null
+    },
+    {
+      "text": "What could the radio do with that open upper half?",
+      "startMs": 24551,
+      "endMs": 30000,
+      "timestampMs": null,
+      "confidence": null
+    }
+  ],
+  [
+    {
+      "text": "Watch the switch above the bandwidth chart.",
+      "startMs": 746,
+      "endMs": 4277,
+      "timestampMs": null,
+      "confidence": null
+    },
+    {
+      "text": "The operator turns on non-primary channel access.",
+      "startMs": 5370,
+      "endMs": 9857,
+      "timestampMs": null,
+      "confidence": null
+    },
+    {
+      "text": "Look for the new marker in the upper block.",
+      "startMs": 10949,
+      "endMs": 14741,
+      "timestampMs": null,
+      "confidence": null
+    },
+    {
+      "text": "Row seven is now marked for alternate access.",
+      "startMs": 15833,
+      "endMs": 19886,
+      "timestampMs": null,
+      "confidence": null
+    },
+    {
+      "text": "The primary channel has not permanently moved.",
+      "startMs": 20978,
+      "endMs": 24683,
+      "timestampMs": null,
+      "confidence": null
+    },
+    {
+      "text": "Access still depends on sensing and contention.",
+      "startMs": 25775,
+      "endMs": 29654,
+      "timestampMs": null,
+      "confidence": null
+    }
+  ],
+  [
+    {
+      "text": "Now read both parts of the monitor together.",
+      "startMs": 681,
+      "endMs": 4125,
+      "timestampMs": null,
+      "confidence": null
+    },
+    {
+      "text": "The lower block is still red in this frame.",
+      "startMs": 5087,
+      "endMs": 9226,
+      "timestampMs": null,
+      "confidence": null
+    },
+    {
+      "text": "Above it, the alternate channel is marked.",
+      "startMs": 10188,
+      "endMs": 13632,
+      "timestampMs": null,
+      "confidence": null
+    },
+    {
+      "text": "The ping display reads 2 milliseconds again.",
+      "startMs": 14594,
+      "endMs": 18820,
+      "timestampMs": null,
+      "confidence": null
+    },
+    {
+      "text": "Check the vertical scale. The graph has rescaled.",
+      "startMs": 19783,
+      "endMs": 24357,
+      "timestampMs": null,
+      "confidence": null
+    },
+    {
+      "text": "Compare the numbers, not the height of the peaks.",
+      "startMs": 25319,
+      "endMs": 29719,
+      "timestampMs": null,
+      "confidence": null
+    }
+  ],
+  [
+    {
+      "text": "Here are the three readings from the recording.",
+      "startMs": 478,
+      "endMs": 3574,
+      "timestampMs": null,
+      "confidence": null
+    },
+    {
+      "text": "At baseline, we saw 2 milliseconds.",
+      "startMs": 4130,
+      "endMs": 7835,
+      "timestampMs": null,
+      "confidence": null
+    },
+    {
+      "text": "Under load with NPCA off, we saw 49.",
+      "startMs": 8391,
+      "endMs": 13661,
+      "timestampMs": null,
+      "confidence": null
+    },
+    {
+      "text": "With NPCA on, we saw 2 in the selected frame.",
+      "startMs": 14217,
+      "endMs": 18183,
+      "timestampMs": null,
+      "confidence": null
+    },
+    {
+      "text": "To measure a typical gain, repeat under equal load.",
+      "startMs": 18739,
+      "endMs": 23661,
+      "timestampMs": null,
+      "confidence": null
+    },
+    {
+      "text": "Remember the ramp. A second entrance can cut the wait.",
+      "startMs": 24217,
+      "endMs": 29922,
+      "timestampMs": null,
+      "confidence": null
+    }
+  ]
+]

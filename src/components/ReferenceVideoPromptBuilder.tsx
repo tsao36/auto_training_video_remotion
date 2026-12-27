@@ -30,6 +30,7 @@ import { listVoiceProfiles } from '../utils/voiceProfiles';
 import {
   ASPECT_RATIO_PRESETS,
   BgmMode,
+  buildArtStyleOptions,
   buildReferenceVideoAgentPrompt,
   CaptionPosition,
   createDefaultReferenceVideoConfig,
@@ -44,6 +45,7 @@ import {
   VideoContentSourceMode,
   VideoPacing,
 } from '../utils/referenceVideoPrompt';
+import { getCharacterStudioLibrary } from '../utils/characterStudioLibrary';
 import { readIllustratedPlan, type StageEvent } from '../utils/illustratedStages';
 
 interface MusicTrackItem {
@@ -72,14 +74,6 @@ const inputCls =
   'w-full px-2.5 py-1.5 rounded-lg bg-slate-950 border border-slate-700 text-xs text-white placeholder:text-slate-500 focus:outline-none focus:border-cyan-400 transition';
 const labelCls = 'block text-[11px] font-medium text-slate-300 mb-1';
 const sectionCls = 'p-4 rounded-xl bg-slate-900/70 border border-slate-800 space-y-3.5';
-
-const DURATION_PRESETS = [
-  { label: '30 秒', seconds: 30 },
-  { label: '1 分鐘', seconds: 60 },
-  { label: '3 分鐘', seconds: 180 },
-  { label: '5 分鐘', seconds: 300 },
-  { label: '10 分鐘', seconds: 600 },
-];
 
 const formatBytes = (bytes: number) => {
   if (bytes < 1024 * 1024) return `${Math.max(1, Math.round(bytes / 1024))} KB`;
@@ -178,6 +172,13 @@ export const ReferenceVideoPromptBuilder: React.FC = () => {
   const hasContent = config.contentSourceMode === 'markdown'
     ? hasScenePlan
     : hasTopic;
+
+  const artStyles = useMemo(() => buildArtStyleOptions(getCharacterStudioLibrary()), []);
+  const artStyleId = artStyles.find(({ patch }) =>
+    patch.visualStyleMode === config.visualStyleMode
+    && (patch.videoTheme === undefined || patch.videoTheme === config.videoTheme)
+    && (patch.visualStyleMode !== 'custom' || patch.customVisualStyle === config.customVisualStyle)
+  )?.id ?? '';
 
   const toggleAspect = (key: ReferenceAspectKey) => {
     setConfig((prev) => ({
@@ -370,9 +371,11 @@ export const ReferenceVideoPromptBuilder: React.FC = () => {
         throw new Error(data.error || '建立 Agent 交接檔失敗');
       }
       setHandoff(data.handoff);
+      // The handoff is already saved, so a blocked clipboard is not a failure.
+      const onClipboard = await navigator.clipboard.writeText(data.handoff.prompt).then(() => true, () => false);
       setStatusMessage({
         kind: 'ok',
-        text: `已建立 Agent 交接檔：${data.handoff.briefPath}`,
+        text: `已建立 Agent 交接檔：${data.handoff.briefPath}${onClipboard ? '，Prompt 已複製，貼給 AI Agent 即可。' : '，請按右側按鈕複製 Prompt。'}`,
       });
     } catch (err) {
       setStatusMessage({
@@ -446,24 +449,10 @@ export const ReferenceVideoPromptBuilder: React.FC = () => {
             <Sparkles className="w-4 h-4 text-cyan-400" /> Video Agent 影片規劃與交接
           </h2>
           <p className="mt-1 text-[11px] text-slate-400">
-            由主題產生腳本與分鏡，或匯入既有 Markdown；完成視聽與輸出設定後，建立結構化 brief.json 與 AI Agent 執行 Prompt。
+            填好主題、片長與美術風格，按一下按鈕即可交給 AI Agent；其他設定都有預設值。
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          <button
-            type="button"
-            onClick={() => applyPreset('wifi8-style')}
-            className="px-2.5 py-1.5 rounded-lg bg-cyan-500/15 hover:bg-cyan-500/25 border border-cyan-500/40 text-[11px] font-semibold text-cyan-200 transition"
-          >
-            套用 5 分鐘技術解說範本 (MOSS + Lofi)
-          </button>
-          <button
-            type="button"
-            onClick={() => applyPreset('short-explainer')}
-            className="px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-[11px] font-semibold text-slate-200 transition"
-          >
-            套用 60 秒快節奏範本
-          </button>
           <button
             type="button"
             onClick={() => void loadWorkspaceAssets()}
@@ -501,6 +490,83 @@ export const ReferenceVideoPromptBuilder: React.FC = () => {
       <div className="grid gap-6 xl:grid-cols-[1.18fr_0.82fr] items-start">
         {/* Left column: All adjustable parameters */}
         <div className="space-y-4">
+          <div className={sectionCls}>
+            <div>
+              <label htmlFor="source-subject" className={labelCls}>影片主題</label>
+              <textarea
+                id="source-subject"
+                rows={3}
+                value={config.topic}
+                onChange={(e) => update('topic', e.target.value)}
+                placeholder="輸入要教的主題、核心問題，以及觀眾看完後應該能做到什麼..."
+                className={`${inputCls} resize-y`}
+              />
+            </div>
+            <div className="grid gap-3 md:grid-cols-2">
+              <div>
+                <label htmlFor="spec-duration" className={labelCls}>目標片長（秒）</label>
+                <input
+                  id="spec-duration"
+                  type="number"
+                  min={5}
+                  max={1800}
+                  value={config.durationSeconds}
+                  onChange={(e) => update('durationSeconds', Number(e.target.value) || 30)}
+                  className={inputCls}
+                />
+              </div>
+              <div>
+                <label htmlFor="art-style" className={labelCls}>美術風格</label>
+                <select
+                  id="art-style"
+                  value={artStyleId}
+                  onChange={(e) => {
+                    const option = artStyles.find((item) => item.id === e.target.value);
+                    if (option) setConfig((prev) => ({ ...prev, ...option.patch }));
+                  }}
+                  className={inputCls}
+                >
+                  {!artStyleId && <option value="">使用進階設定中的風格</option>}
+                  {[...new Set(artStyles.map((item) => item.group))].map((group) => (
+                    <optgroup key={group} label={group}>
+                      {artStyles.filter((item) => item.group === group).map((item) => (
+                        <option key={item.id} value={item.id}>{item.label}</option>
+                      ))}
+                    </optgroup>
+                  ))}
+                </select>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => void createHandoff()}
+              disabled={creatingHandoff || !hasContent}
+              className="h-11 w-full rounded-lg bg-emerald-400 hover:bg-emerald-300 disabled:cursor-not-allowed disabled:opacity-40 text-slate-950 text-sm font-bold flex items-center justify-center gap-2 transition"
+            >
+              {creatingHandoff ? <Loader2 className="w-4 h-4 animate-spin" /> : <FolderOutput className="w-4 h-4" />}
+              {creatingHandoff ? '正在建立...' : '建立影片任務'}
+            </button>
+          </div>
+
+          <details className="space-y-4">
+            <summary className="text-xs font-bold text-slate-300 cursor-pointer">更多設定（腳本、參考影片、旁白、音樂…）</summary>
+            <div className="flex flex-wrap gap-2">
+          <button
+            type="button"
+            onClick={() => applyPreset('wifi8-style')}
+            className="px-2.5 py-1.5 rounded-lg bg-cyan-500/15 hover:bg-cyan-500/25 border border-cyan-500/40 text-[11px] font-semibold text-cyan-200 transition"
+          >
+            套用 5 分鐘技術解說範本 (MOSS + Lofi)
+          </button>
+          <button
+            type="button"
+            onClick={() => applyPreset('short-explainer')}
+            className="px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-[11px] font-semibold text-slate-200 transition"
+          >
+            套用 60 秒快節奏範本
+          </button>
+            </div>
+
           {/* 1. Content Source */}
           <div className={sectionCls}>
             <div className="flex flex-wrap items-center justify-between gap-2">
@@ -533,21 +599,7 @@ export const ReferenceVideoPromptBuilder: React.FC = () => {
               </div>
             </div>
 
-            {config.contentSourceMode === 'subject' ? (
-              <div className="space-y-3">
-                <div>
-                  <label htmlFor="source-subject" className={labelCls}>影片主題</label>
-                  <textarea
-                    id="source-subject"
-                    rows={3}
-                    value={config.topic}
-                    onChange={(e) => update('topic', e.target.value)}
-                    placeholder="輸入要教的主題、核心問題，以及觀眾看完後應該能做到什麼..."
-                    className={`${inputCls} resize-y`}
-                  />
-                </div>
-              </div>
-            ) : (
+            {config.contentSourceMode === 'markdown' && (
               <div className="space-y-3">
                 <div className="flex flex-wrap items-end gap-2">
                   <div className="flex-1 min-w-[220px]">
@@ -609,34 +661,6 @@ export const ReferenceVideoPromptBuilder: React.FC = () => {
             )}
 
             <div className="grid gap-3 md:grid-cols-2">
-              <div>
-                <label htmlFor="spec-duration" className={labelCls}>目標片長（秒）</label>
-                <input
-                  id="spec-duration"
-                  type="number"
-                  min={5}
-                  max={1800}
-                  value={config.durationSeconds}
-                  onChange={(e) => update('durationSeconds', Number(e.target.value) || 30)}
-                  className={inputCls}
-                />
-                <div className="mt-1.5 flex flex-wrap gap-1">
-                  {DURATION_PRESETS.map((p) => (
-                    <button
-                      key={p.seconds}
-                      type="button"
-                      onClick={() => update('durationSeconds', p.seconds)}
-                      className={`px-1.5 py-0.5 rounded text-[10px] border transition ${
-                        config.durationSeconds === p.seconds
-                          ? 'bg-cyan-500/20 border-cyan-400/50 text-cyan-200'
-                          : 'bg-slate-950 border-slate-800 text-slate-400 hover:text-slate-200'
-                      }`}
-                    >
-                      {p.label}
-                    </button>
-                  ))}
-                </div>
-              </div>
               <div>
                 <label htmlFor="target-audience" className={labelCls}>目標觀眾</label>
                 <input
@@ -1426,7 +1450,7 @@ export const ReferenceVideoPromptBuilder: React.FC = () => {
 
           {/* Advanced settings: defaults work for most videos */}
           <details className={sectionCls}>
-            <summary className="text-xs font-bold text-cyan-300 cursor-pointer">進階設定（預設值通常即可）</summary>
+            <summary className="text-xs font-bold text-cyan-300 cursor-pointer">技術參數（預設值通常即可）</summary>
             <div className="grid gap-3 md:grid-cols-2">
               <div>
                 <label htmlFor="spec-fps" className={labelCls}>幀率 (FPS)</label>
@@ -1517,6 +1541,7 @@ export const ReferenceVideoPromptBuilder: React.FC = () => {
               </div>
             </div>
           </details>
+          </details>
         </div>
 
         {/* Right column: Sticky Generated Prompt Output */}
@@ -1565,16 +1590,6 @@ export const ReferenceVideoPromptBuilder: React.FC = () => {
               <div>Prompt：<code>{handoff.promptPath}</code></div>
             </div>
           )}
-
-          <button
-            type="button"
-            onClick={() => void createHandoff()}
-            disabled={creatingHandoff || !hasContent}
-            className="h-10 w-full rounded-lg bg-emerald-400 hover:bg-emerald-300 disabled:cursor-not-allowed disabled:opacity-40 text-slate-950 text-xs font-bold flex items-center justify-center gap-2 transition"
-          >
-            {creatingHandoff ? <Loader2 className="w-4 h-4 animate-spin" /> : <FolderOutput className="w-4 h-4" />}
-            {creatingHandoff ? '正在建立交接檔...' : handoff ? '重新建立 Agent 交接檔' : '建立 brief.json + Agent Prompt'}
-          </button>
 
           <pre
             aria-label="產生的 AI Agent Prompt"

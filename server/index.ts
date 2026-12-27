@@ -2457,6 +2457,8 @@ app.post('/api/render', async (req, res) => {
           serveUrl: bundleLocation,
           ...(REMOTION_BROWSER_EXECUTABLE ? { browserExecutable: REMOTION_BROWSER_EXECUTABLE } : {}),
           codec: 'h264',
+          imageFormat: 'png',
+          colorSpace: 'bt709',
           outputLocation,
           inputProps,
           cancelSignal,

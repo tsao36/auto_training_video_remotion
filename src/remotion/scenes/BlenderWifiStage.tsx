@@ -1,6 +1,5 @@
 import { useGLTF } from '@react-three/drei';
 import { useThree } from '@react-three/fiber';
-import { ThreeCanvas } from '@remotion/three';
 import React, { Suspense, useLayoutEffect, useMemo } from 'react';
 import { Box3, Vector3 } from 'three';
 import {
@@ -14,11 +13,10 @@ import {
 } from 'remotion';
 import type { Scene3dObject, Scene3dObjectKind, Scene3dShot, SceneSpec } from '../../types/training';
 import { resolveScene3dObjects } from '../../utils/scene3dResolver';
+import { LibraryModel } from '../stage3d/LibraryModel';
+import { StudioCanvas } from '../stage3d/StudioCanvas';
 
 export { resolveScene3dObjects };
-
-const ROUTER_URL = staticFile('models/modern-router.glb');
-const LAPTOP_URL = staticFile('models/laptop.glb');
 
 interface ModelProps {
   targetSize: number;
@@ -69,9 +67,6 @@ const NormalizedModel: React.FC<ModelProps & { url: string }> = ({
     </group>
   );
 };
-
-const RouterModel: React.FC<ModelProps> = (props) => <NormalizedModel {...props} url={ROUTER_URL} />;
-const LaptopModel: React.FC<ModelProps> = (props) => <NormalizedModel {...props} url={LAPTOP_URL} />;
 
 const WirelessPacket: React.FC<{ offset: number; reverse?: boolean; color: string }> = ({
   offset,
@@ -483,8 +478,8 @@ const SemanticObjectModel: React.FC<{ object: Scene3dObject; accent: string; ind
 }) => {
   const size = object.targetSize ?? 0.9;
   const kind = object.kind ?? 'generic';
-  if (kind === 'router') return <RouterModel targetSize={size * 1.55} position={[0, 0, 0]} rotation={[0, 0.15, 0]} />;
-  if (kind === 'laptop') return <LaptopModel targetSize={size * 2.1} position={[0, 0, 0]} rotation={[0, -0.35, 0]} />;
+  if (kind === 'router') return <LibraryModel name="router" size={size * 1.55} rotation={[0, 0.15, 0]} anchor="center" />;
+  if (kind === 'laptop') return <LibraryModel name="laptop" size={size * 2.1} rotation={[0, 0.35, 0]} anchor="center" />;
   if (kind === 'signal' || kind === 'packet') return <SignalModel accent={accent} size={size} />;
   if (kind === 'toy-car') return <ToyCarModel accent={accent} size={size} />;
   if (kind === 'windmill') return <WindmillModel accent={accent} size={size} />;
@@ -668,24 +663,29 @@ const ModelScene: React.FC<{ scene: SceneSpec; accent: string }> = ({ scene, acc
   const environment = modelScene?.environment ?? 'dark-studio';
 
   return (
-    <ThreeCanvas
+    <StudioCanvas
       width={1920}
       height={1080}
-      camera={{ position: [-0.5, 2.3, 7.4], fov: 34 }}
+      camera={{ position: [-0.5, 2.3, 7.4] }}
       style={{ position: 'absolute', inset: 0 }}
+      accentColor={accent}
+      ambient={lighting === 'dramatic' ? 0.15 : 0.4}
+      lights={
+        <>
+          <directionalLight position={[-4, 7, 6]} intensity={lighting === 'softbox' ? 1.6 : 2.4} color="#D8EEFF" />
+          <pointLight position={[0, 2.4, 2]} intensity={lighting === 'dramatic' ? 6 : 4.5} color={accent} distance={12} />
+        </>
+      }
+      floor={{
+        y: -0.76,
+        radius: 7.5,
+        color: environment === 'signal-space' ? '#0B1324' : environment === 'engineering-lab' ? '#0B1118' : '#07101A',
+        roughness: environment === 'dark-studio' ? 0.82 : 0.6,
+        metalness: environment === 'engineering-lab' ? 0.28 : 0.16,
+        reflection: 0.25,
+      }}
     >
       <DirectorCamera shots={modelScene?.shots ?? []} sceneDurationSeconds={scene.durationSeconds} />
-      <ambientLight intensity={lighting === 'dramatic' ? 0.25 : 0.65} />
-      <directionalLight position={[-4, 7, 6]} intensity={lighting === 'softbox' ? 1.6 : 2.4} color="#D8EEFF" />
-      <pointLight position={[0, 2.4, 2]} intensity={lighting === 'dramatic' ? 6 : 4.5} color={accent} distance={12} />
-      <mesh position={[0, -0.76, 0]} rotation-x={-Math.PI / 2}>
-        <circleGeometry args={[7.5, 96]} />
-        <meshStandardMaterial
-          color={environment === 'signal-space' ? '#0B1324' : environment === 'engineering-lab' ? '#0B1118' : '#07101A'}
-          roughness={environment === 'dark-studio' ? 0.82 : 0.6}
-          metalness={environment === 'engineering-lab' ? 0.28 : 0.16}
-        />
-      </mesh>
       {customAssets.length > 0 ? (
         customAssets.map((asset, index) => {
           const url = asset.url.startsWith('http')
@@ -705,8 +705,8 @@ const ModelScene: React.FC<{ scene: SceneSpec; accent: string }> = ({ scene, acc
         })
       ) : useWifiPreset ? (
         <>
-          <RouterModel targetSize={1.45} position={[0.15, -0.05, 0]} rotation={[0, 0.22, 0]} />
-          <LaptopModel targetSize={2.6} position={[2.35, -0.15, 0]} rotation={[0, -0.4, 0]} />
+          <LibraryModel name="router" size={1.45} position={[0.15, 0, 0]} rotation={[0, 0.22, 0]} />
+          <LibraryModel name="laptop" size={2.6} position={[2.35, 0, 0]} rotation={[0, -0.4, 0]} />
           <WirelessPacket offset={0} color={accent} />
           <WirelessPacket offset={0.5} color="#FFFFFF" reverse />
           {[0.55, 0.92, 1.3].map((radius, index) => (
@@ -719,7 +719,7 @@ const ModelScene: React.FC<{ scene: SceneSpec; accent: string }> = ({ scene, acc
       ) : (
         <Abstract3dObjects accent={accent} objects={objects} />
       )}
-    </ThreeCanvas>
+    </StudioCanvas>
   );
 };
 

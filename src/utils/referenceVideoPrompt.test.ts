@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  buildArtStyleOptions,
   buildReferenceVideoAgentBrief,
   buildReferenceVideoAgentPrompt,
   buildReferenceVideoHandoffPrompt,
@@ -167,5 +168,18 @@ The access point checks another channel before transmitting.
   it('passes the isometric art direction to the agent brief', () => {
     const { resolved } = buildReferenceVideoAgentBrief({ ...createDefaultReferenceVideoConfig(), videoTheme: 'iso-daylight' });
     expect(resolved.themeDirection).toContain('isometric');
+  });
+
+  it('carries each quick-create art style into the agent prompt', () => {
+    const options = buildArtStyleOptions();
+    const promptFor = (id: string) => buildReferenceVideoAgentPrompt({
+      ...createDefaultReferenceVideoConfig(),
+      ...options.find((option) => option.id === id)!.patch,
+    });
+    expect(promptFor('blender-3d')).toContain('@remotion/three');
+    expect(promptFor('remotion-svg')).toContain('SVG motion graphics');
+    expect(promptFor('lemo-opuscar')).toContain('/lemo-opuscar:lemo-opuscar');
+    expect(promptFor('studio-clay-render')).toContain('premium clay render');
+    expect(options.some((option) => option.id === 'studio-library')).toBe(false);
   });
 });

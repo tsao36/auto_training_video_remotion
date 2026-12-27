@@ -1,0 +1,1200 @@
+{
+  "title": "Bluetooth Classic vs Bluetooth Low Energy",
+  "subtitle": "BR/EDR vs LE: a complete comparison",
+  "chapters": [
+    {
+      "kicker": "01 Origins & Positioning",
+      "heading": "Same Name, Different Families",
+      "beats": [
+        {
+          "visual": "title-hero",
+          "cues": [
+            [
+              "Every phone actually carries two different kinds of Bluetooth.",
+              "Your earbuds, your watch and your tracker may not even use the same one."
+            ],
+            [
+              "One is Bluetooth Classic.",
+              "It excels at steady, continuous streams, like music and phone calls."
+            ],
+            [
+              {
+                "text": "The other is Bluetooth Low Energy, usually called BLE.",
+                "spoken": "The other is Bluetooth Low Energy, usually called B L E."
+              },
+              "It is built for small amounts of data and tiny power budgets, so a coin cell can last a very long time."
+            ],
+            [
+              {
+                "text": "They share a name, and both use the 2.4 GHz band.",
+                "spoken": "They share a name, and both use the two point four gigahertz band."
+              },
+              "Both are also specified by the same body, the Bluetooth Special Interest Group, or SIG."
+            ],
+            [
+              "But from the radio and the way they connect, all the way up the protocol stack, they are almost two separate systems.",
+              "Packets, channels, pairing, even the upper-layer data model are all different."
+            ],
+            [
+              "In six chapters, this video takes the two apart and compares them aspect by aspect.",
+              "By the end, you will know which Bluetooth fits each project."
+            ]
+          ]
+        },
+        {
+          "visual": "timeline",
+          "cues": [
+            [
+              {
+                "text": "Let's start with history. Bluetooth 1.0 was released in 1999.",
+                "spoken": "Let's start with history. Bluetooth one point oh was released in 1999."
+              },
+              "The name comes from Harald Bluetooth, the tenth-century king who united Denmark."
+            ],
+            [
+              "Its goal was simple: replace the cable between a phone and a headset.",
+              {
+                "text": "Early versions offered just 1 Mbps over the air, and interoperability was rocky.",
+                "spoken": "Early versions offered just one megabit per second over the air, and interoperability was rocky."
+              }
+            ],
+            [
+              {
+                "text": "In 2004, version 2.0 added EDR, raising the air rate to 3 Mbps.",
+                "spoken": "In 2004, version two point oh added E D R, raising the air rate to three megabits per second."
+              },
+              "Stereo headsets and file transfer became much smoother."
+            ],
+            [
+              {
+                "text": "In 2007, version 2.1 introduced Secure Simple Pairing, making pairing easier and safer.",
+                "spoken": "In 2007, version two point one introduced Secure Simple Pairing, making pairing easier and safer."
+              },
+              {
+                "text": "Instead of typing a fixed PIN like 0000, devices switched to elliptic-curve key exchange.",
+                "spoken": "Instead of typing a fixed PIN like zero zero zero zero, devices switched to elliptic curve key exchange."
+              }
+            ],
+            [
+              {
+                "text": "In 2010, version 4.0 brought Low Energy into the specification.",
+                "spoken": "In 2010, version four point oh brought Low Energy into the specification."
+              },
+              "It was marketed as Bluetooth Smart, aimed at small devices running on coin cells."
+            ],
+            [
+              {
+                "text": "Since then, from 5.0 through LE Audio to 6.0 in 2024, nearly every new feature has landed on the BLE side.",
+                "spoken": "Since then, from five point oh through L E Audio to six point oh in 2024, nearly every new feature has landed on the B L E side."
+              }
+            ]
+          ]
+        },
+        {
+          "visual": "family-split",
+          "cues": [
+            [
+              {
+                "text": "That is why the specification calls Classic BR/EDR.",
+                "spoken": "That is why the specification calls Classic, B R, E D R."
+              }
+            ],
+            [
+              {
+                "text": "BR means Basic Rate, and EDR means Enhanced Data Rate.",
+                "spoken": "B R means Basic Rate, and E D R means Enhanced Data Rate."
+              },
+              {
+                "text": "BR runs at about 1 Mbps, while EDR offers 2 or 3 Mbps.",
+                "spoken": "B R runs at about one megabit per second, while E D R offers two or three megabits per second."
+              }
+            ],
+            [
+              {
+                "text": "Low Energy is simply called LE, and its ancestor is Wibree, proposed by Nokia.",
+                "spoken": "Low Energy is simply called L E, and its ancestor is Wibree, proposed by Nokia."
+              },
+              "Wibree was announced in 2006 and later folded into the Bluetooth specification."
+            ],
+            [
+              "The two share a brand and a band, but their packet formats and link layers are completely different.",
+              "Classic is now in maintenance mode; its core has barely changed in years.",
+              {
+                "text": "BLE is not a power-saving mode of Classic; it is a redesigned radio protocol.",
+                "spoken": "B L E is not a power saving mode of Classic; it is a redesigned radio protocol."
+              }
+            ]
+          ]
+        },
+        {
+          "visual": "mode-compat",
+          "cues": [
+            [
+              "That creates a very practical problem: they cannot talk to each other over the air.",
+              "Their channels, access codes and packet structures are simply incompatible."
+            ],
+            [
+              {
+                "text": "A Classic-only headset cannot talk to a BLE-only sensor.",
+                "spoken": "A Classic only headset cannot talk to a B L E only sensor."
+              },
+              "When scanning, they cannot even see that the other exists."
+            ],
+            [
+              "So phones and laptops usually use dual-mode chips that have both radio capabilities.",
+              "Products like these were once labelled Bluetooth Smart Ready."
+            ],
+            [
+              {
+                "text": "Small devices like fitness bands and trackers are mostly single-mode BLE, to save cost and power.",
+                "spoken": "Small devices like fitness bands and trackers are mostly single mode B L E, to save cost and power."
+              },
+              "A single-mode chip is smaller, its stack is leaner, and it runs on a very small microcontroller."
+            ]
+          ]
+        },
+        {
+          "visual": "dual-mode-arch",
+          "cues": [
+            [
+              "So what does a dual-mode chip look like inside?",
+              "We can split it into two big parts: the controller and the host."
+            ],
+            [
+              {
+                "text": "Both radios share one antenna and one 2.4 GHz front end, saving area and cost.",
+                "spoken": "Both radios share one antenna and one two point four gigahertz front end, saving area and cost."
+              }
+            ],
+            [
+              {
+                "text": "Higher up, the path splits in two: the BR/EDR baseband and link manager, and the LE link layer.",
+                "spoken": "Higher up, the path splits in two: the B R, E D R baseband and link manager, and the L E link layer."
+              },
+              "The first handles hopping and time slots; the second handles advertising and connection events."
+            ],
+            [
+              {
+                "text": "The controller and the host talk through the standard HCI interface.",
+                "spoken": "The controller and the host talk through the standard H C I interface."
+              },
+              {
+                "text": "HCI can run over UART, USB or SDIO, so host software is not tied to one chip.",
+                "spoken": "H C I can run over U art, U S B or S D I O, so host software is not tied to one chip."
+              }
+            ],
+            [
+              {
+                "text": "So one phone can play music over Classic while syncing a watch over BLE.",
+                "spoken": "So one phone can play music over Classic while syncing a watch over B L E."
+              }
+            ],
+            [
+              "A scheduler inside the chip rapidly shares airtime between the two links.",
+              "It protects time-critical traffic like audio first, so the sound does not stutter."
+            ]
+          ]
+        },
+        {
+          "visual": "aspects-map",
+          "cues": [
+            [
+              "The next five chapters compare each aspect in turn.",
+              "For every aspect, we measure both technologies with the same ruler."
+            ],
+            [
+              "That covers the radio physical layer, connections and topology, then power and throughput."
+            ],
+            [
+              "Next come protocol stacks, audio and security, and finally choosing the right one."
+            ],
+            [
+              "Let's begin at the very bottom, with the radio.",
+              "Many differences higher up actually trace back to design trade-offs made here."
+            ]
+          ]
+        }
+      ]
+    },
+    {
+      "kicker": "02 Radio & Physical Layer",
+      "heading": "Channels, Hopping and Modulation",
+      "beats": [
+        {
+          "visual": "spectrum-classic",
+          "cues": [
+            [
+              {
+                "text": "Both work in the licence-free 2.4 GHz band, roughly from 2402 to 2480 MHz.",
+                "spoken": "Both work in the licence free two point four gigahertz band, roughly from twenty four oh two to twenty four eighty megahertz."
+              }
+            ],
+            [
+              {
+                "text": "Classic slices this spectrum into 79 channels, each 1 MHz wide.",
+                "spoken": "Classic slices this spectrum into seventy nine channels, each one megahertz wide."
+              },
+              "Many narrow channels let the hopping spread across a wider slice of spectrum."
+            ],
+            [
+              {
+                "text": "It uses frequency-hopping spread spectrum, hopping 1600 times per second.",
+                "spoken": "It uses frequency hopping spread spectrum, hopping sixteen hundred times per second."
+              },
+              "The hop sequence comes from the central's address and clock, so both sides land on the same channel together."
+            ],
+            [
+              {
+                "text": "Each stop, a time slot, lasts just 625 microseconds.",
+                "spoken": "Each stop, a time slot, lasts just six hundred twenty five microseconds."
+              },
+              "Longer packets can occupy three or five slots, trading agility for efficiency."
+            ],
+            [
+              {
+                "text": "Version 1.2 added Adaptive Frequency Hopping, which actively avoids channels busy with Wi-Fi.",
+                "spoken": "Version one point two added Adaptive Frequency Hopping, which actively avoids channels busy with Wi Fi."
+              },
+              "But the specification still requires at least twenty channels, so the hop set never gets too narrow."
+            ]
+          ]
+        },
+        {
+          "visual": "spectrum-le",
+          "cues": [
+            [
+              {
+                "text": "Low Energy uses 40 channels instead, each 2 MHz wide.",
+                "spoken": "Low Energy uses forty channels instead, each two megahertz wide."
+              },
+              "Wider channels make the receiver's filters simpler to design, and cheaper to run."
+            ],
+            [
+              "Three of them are the primary advertising channels: 37, 38 and 39.",
+              {
+                "text": "They sit at 2402, 2426 and 2480 MHz.",
+                "spoken": "They sit at twenty four oh two, twenty four twenty six, and twenty four eighty megahertz."
+              }
+            ],
+            [
+              {
+                "text": "They deliberately avoid Wi-Fi channels 1, 6 and 11, the most commonly used ones.",
+                "spoken": "They deliberately avoid Wi Fi channels one, six and eleven, the most commonly used ones."
+              },
+              {
+                "text": "So even next to a busy Wi-Fi network, advertising packets still get heard.",
+                "spoken": "So even next to a busy Wi Fi network, advertising packets still get heard."
+              }
+            ],
+            [
+              "The remaining 37 are data channels, used for hopping only once a connection is set up.",
+              {
+                "text": "BLE changes channel once per connection event, not every time slot.",
+                "spoken": "B L E changes channel once per connection event, not every time slot."
+              }
+            ],
+            [
+              "A few fixed advertising channels mean devices can be found faster.",
+              "A scanner only rotates through three channels, instead of sweeping dozens of frequencies."
+            ]
+          ]
+        },
+        {
+          "visual": "modulation",
+          "cues": [
+            [
+              "Now let's look at modulation and data rates.",
+              "Air rate here means the bit rate on the radio, not what the application actually receives."
+            ],
+            [
+              {
+                "text": "Classic's Basic Rate uses GFSK, with an air rate of 1 Mbps.",
+                "spoken": "Classic's Basic Rate uses G F S K, with an air rate of one megabit per second."
+              }
+            ],
+            [
+              {
+                "text": "EDR switches to phase modulation, raising the rate to 2 or 3 Mbps.",
+                "spoken": "E D R switches to phase modulation, raising the rate to two or three megabits per second."
+              },
+              {
+                "text": "It uses differential phase-shift keying, but the packet header still goes out in GFSK for compatibility.",
+                "spoken": "It uses differential phase shift keying, but the packet header still goes out in G F S K for compatibility."
+              }
+            ],
+            [
+              {
+                "text": "BLE originally offered only LE 1M, at 1 Mbps.",
+                "spoken": "B L E originally offered only L E one M, at one megabit per second."
+              },
+              {
+                "text": "It also uses GFSK, but with a larger modulation index, which makes the signal easier to detect.",
+                "spoken": "It also uses G F S K, but with a larger modulation index, which makes the signal easier to detect."
+              }
+            ],
+            [
+              {
+                "text": "Version 5.0 added LE 2M at 2 Mbps, and LE Coded for long range.",
+                "spoken": "Version five point oh added L E two M at two megabits per second, and L E Coded for long range."
+              },
+              {
+                "text": "LE 2M sends the same data in half the time, so the radio is on for less and saves power.",
+                "spoken": "L E two M sends the same data in half the time, so the radio is on for less and saves power."
+              }
+            ],
+            [
+              {
+                "text": "LE Coded adds forward error correction, dropping to 500 or 125 kbps in exchange for range.",
+                "spoken": "L E Coded adds forward error correction, dropping to five hundred or one hundred twenty five kilobits per second in exchange for range."
+              },
+              {
+                "text": "With S=8 coding, the theoretical range is about four times that of LE 1M.",
+                "spoken": "With S eight coding, the theoretical range is about four times that of L E one M."
+              }
+            ]
+          ]
+        },
+        {
+          "visual": "range-power",
+          "cues": [
+            [
+              "For transmit power, Classic defines power classes.",
+              "The smaller the class number, the higher the maximum power allowed."
+            ],
+            [
+              {
+                "text": "The common Class 2 is about 2.5 mW, with a typical range of around 10 m.",
+                "spoken": "The common Class two is about two point five milliwatts, with a typical range of around ten meters."
+              },
+              "Most headsets and phone accessories fall into this class."
+            ],
+            [
+              {
+                "text": "Class 1 can reach 100 mW, stretching range to about 100 m.",
+                "spoken": "Class one can reach one hundred milliwatts, stretching range to about one hundred meters."
+              },
+              "You see it in industrial equipment and long-range USB dongles."
+            ],
+            [
+              {
+                "text": "From version 5.0, BLE also allows up to 100 mW.",
+                "spoken": "From version five point oh, B L E also allows up to one hundred milliwatts."
+              },
+              {
+                "text": "Back in the 4.x era, the BLE limit was just 10 mW.",
+                "spoken": "Back in the four point x era, the B L E limit was just ten milliwatts."
+              }
+            ],
+            [
+              {
+                "text": "Combined with LE Coded, open-field range can reach several hundred meters.",
+                "spoken": "Combined with L E Coded, open field range can reach several hundred meters."
+              },
+              "Some field tests even exceed a kilometer, but only with good antennas and a clear line of sight."
+            ],
+            [
+              "Real-world range, though, still depends on antennas, walls and the human body.",
+              {
+                "text": "The body is mostly water, which absorbs 2.4 GHz signals especially well.",
+                "spoken": "The body is mostly water, which absorbs two point four gigahertz signals especially well."
+              }
+            ]
+          ]
+        },
+        {
+          "visual": "coexistence",
+          "cues": [
+            [
+              {
+                "text": "2.4 GHz is a very crowded band, shared by Wi-Fi, microwave ovens and other wireless devices.",
+                "spoken": "Two point four gigahertz is a very crowded band, shared by Wi Fi, microwave ovens and other wireless devices."
+              },
+              "Bluetooth has to learn to coexist peacefully in that environment."
+            ],
+            [
+              "Classic's adaptive hopping keeps grading every channel and removes bad ones from the hop set.",
+              "The central shares the updated channel map with the peripheral, so both use the same list."
+            ],
+            [
+              {
+                "text": "BLE has a similar channel map, which the central can update at any time so both sides dodge interference.",
+                "spoken": "B L E has a similar channel map, which the central can update at any time so both sides dodge interference."
+              },
+              "The update names the exact connection event where it takes effect, so both ends switch together."
+            ],
+            [
+              {
+                "text": "Version 5.0 also added Channel Selection Algorithm #2, making the hop order more random and spreading interference.",
+                "spoken": "Version five point oh also added Channel Selection Algorithm number two, making the hop order more random and spreading interference."
+              },
+              "It is also the foundation for periodic advertising and isochronous channels."
+            ],
+            [
+              {
+                "text": "In combo chips with both Wi-Fi and Bluetooth, hardware arbitration decides who gets the antenna.",
+                "spoken": "In combo chips with both Wi Fi and Bluetooth, hardware arbitration decides who gets the antenna."
+              },
+              {
+                "text": "For example, Bluetooth briefly steps aside while Wi-Fi sends a critical packet.",
+                "spoken": "For example, Bluetooth briefly steps aside while Wi Fi sends a critical packet."
+              }
+            ]
+          ]
+        }
+      ]
+    },
+    {
+      "kicker": "03 Discovery & Connections",
+      "heading": "Finding Each Other, Staying in Touch",
+      "beats": [
+        {
+          "visual": "discovery-classic",
+          "cues": [
+            [
+              "With the radio in place, the next question is how devices find each other."
+            ],
+            [
+              "Bluetooth Classic uses two steps: inquiry and paging.",
+              "Inquiry finds out who is nearby; paging actually brings up the link."
+            ],
+            [
+              "First, the device inquires again and again across several channels to see who is around.",
+              "The other side must have inquiry scan enabled before it replies with its address.",
+              "Because the two radios hop out of sync, it often takes several rounds before they meet."
+            ],
+            [
+              "Then it pages one chosen device to set up the link, which usually takes one to several seconds.",
+              "Only after connecting do both sides share the same hopping sequence."
+            ]
+          ]
+        },
+        {
+          "visual": "advertising-le",
+          "cues": [
+            [
+              "Bluetooth Low Energy takes a different approach: advertising."
+            ],
+            [
+              "A peripheral regularly sends short packets on three advertising channels.",
+              {
+                "text": "Those are channels 37, 38 and 39, placed to avoid the most common Wi-Fi channels.",
+                "spoken": "Those are channels thirty-seven, thirty-eight and thirty-nine, placed to avoid the most common Wi-Fi channels."
+              },
+              {
+                "text": "The advertising interval can be set from 20 milliseconds to more than 10 seconds.",
+                "spoken": "The advertising interval can be set from twenty milliseconds to more than ten seconds."
+              }
+            ],
+            [
+              "When a scanner hears one, it can send a connection request right away.",
+              "That request already carries parameters like the connection interval, so it is done in one step."
+            ],
+            [
+              "From hearing an advertisement to being connected usually takes just a few milliseconds."
+            ],
+            [
+              "And many applications never connect at all; advertising alone carries the data.",
+              "Thermometers, item trackers and beacons often do their whole job just by advertising."
+            ]
+          ]
+        },
+        {
+          "visual": "extended-adv",
+          "cues": [
+            [
+              {
+                "text": "Early BLE advertising packets could hold at most 31 bytes of data.",
+                "spoken": "Early B L E advertising packets could hold at most thirty-one bytes of data."
+              }
+            ],
+            [
+              {
+                "text": "Bluetooth 5.0 added extended advertising, where the primary channels only carry a pointer.",
+                "spoken": "Bluetooth five point oh added extended advertising, where the primary channels only carry a pointer."
+              },
+              {
+                "text": "The actual data moves to the other 37 data channels.",
+                "spoken": "The actual data moves to the other thirty-seven data channels."
+              },
+              {
+                "text": "A single extended advertisement can carry up to 1,650 bytes.",
+                "spoken": "A single extended advertisement can carry up to sixteen hundred and fifty bytes."
+              }
+            ],
+            [
+              "That greatly increases what one advertisement can hold, and it takes pressure off the three crowded advertising channels."
+            ],
+            [
+              "There is also periodic advertising, which lets many receivers listen to the same data on a fixed schedule.",
+              "This is the foundation that Auracast broadcast audio was later built on."
+            ],
+            [
+              "Bluetooth Classic has no such connectionless broadcast mode; it was designed around one-to-one links."
+            ]
+          ]
+        },
+        {
+          "visual": "connection-events",
+          "cues": [
+            [
+              "Once connected, the two also run to completely different rhythms."
+            ],
+            [
+              {
+                "text": "Classic runs continuously in 625-microsecond time slots, which suits steady data streams.",
+                "spoken": "Classic runs continuously in six hundred twenty-five microsecond time slots, which suits steady data streams."
+              },
+              {
+                "text": "It hops 1,600 times per second, with central and peripheral taking turns to talk.",
+                "spoken": "It hops sixteen hundred times per second, with central and peripheral taking turns to talk."
+              }
+            ],
+            [
+              "It can enter sniff mode to save power, but at heart it stays in contact for long stretches."
+            ],
+            [
+              {
+                "text": "BLE works in connection intervals, configurable anywhere from 7.5 milliseconds to 4 seconds.",
+                "spoken": "B L E works in connection intervals, configurable anywhere from seven point five milliseconds to four seconds."
+              },
+              {
+                "text": "The interval is set in steps of 1.25 milliseconds.",
+                "spoken": "The interval is set in steps of one point two five milliseconds."
+              }
+            ],
+            [
+              "After each connection event exchanges its data, the radio shuts off and rests.",
+              "Each event also uses a different channel, so interference gets spread out."
+            ],
+            [
+              "With peripheral latency, a peripheral can even skip several events instead of waking every time.",
+              "If no packets arrive for too long, the supervision timeout declares the link lost."
+            ]
+          ]
+        },
+        {
+          "visual": "roles-states",
+          "cues": [
+            [
+              "From a state-machine point of view, the difference is just as clear."
+            ],
+            [
+              "A Classic device moves between standby, inquiry, paging and connected."
+            ],
+            [
+              "The BLE link layer has five states: standby, advertising, scanning, initiating and connected.",
+              "Newer versions add synchronization and isochronous states to support LE Audio."
+            ],
+            [
+              "BLE roles are clearly defined: the peripheral advertises, and the central scans and initiates the connection.",
+              "A phone can act as a central and advertise to others at the same time."
+            ],
+            [
+              "Newer versions of the spec use the terms central and peripheral, replacing the old master and slave names."
+            ]
+          ]
+        },
+        {
+          "visual": "topology",
+          "cues": [
+            [
+              "In network topology, Bluetooth Classic forms what is called a piconet."
+            ],
+            [
+              "One central can connect to at most seven active peripherals at the same time.",
+              "Any more devices have to take turns; only seven can be active at once."
+            ],
+            [
+              "Several piconets can be chained into a scatternet, but it is complex and rarely seen in practice."
+            ],
+            [
+              "BLE supports star connections, limited mainly by the chip's memory and scheduling capacity."
+            ],
+            [
+              {
+                "text": "It can also broadcast only, as beacons like iBeacon do.",
+                "spoken": "It can also broadcast only, as beacons like i Beacon do."
+              },
+              "Malls and museums use them for indoor positioning, without the phone ever connecting."
+            ],
+            [
+              {
+                "text": "And Bluetooth Mesh, launched in 2017, relays messages hop by hop to reach thousands of nodes.",
+                "spoken": "And Bluetooth Mesh, launched in twenty seventeen, relays messages hop by hop to reach thousands of nodes."
+              }
+            ]
+          ]
+        }
+      ]
+    },
+    {
+      "kicker": "04 Power & Throughput",
+      "heading": "Saving Power, Paying in Speed",
+      "beats": [
+        {
+          "visual": "duty-cycle",
+          "cues": [
+            [
+              "Now for what everyone cares about most: power consumption.",
+              "It is, after all, where Low Energy gets its name."
+            ],
+            [
+              "Low energy does not come from a weaker transmitter; it comes from a radio that sleeps most of the time.",
+              "In fact, both draw roughly the same current while transmitting."
+            ],
+            [
+              "When Classic streams music, its radio is active almost all the time.",
+              "Every slot needs sending or receiving, so the chip can rarely enter deep sleep."
+            ],
+            [
+              "A BLE sensor might wake just once per second, spending only a millisecond or two sending its data.",
+              "The rest of the time, only a slow timer runs, waiting for the next wake-up."
+            ],
+            [
+              "That extremely low duty cycle brings average current down to the microamp range.",
+              {
+                "text": "In other words, the radio may be on less than 0.2 percent of the time.",
+                "spoken": "In other words, the radio may be on less than zero point two percent of the time."
+              }
+            ]
+          ]
+        },
+        {
+          "visual": "classic-power-modes",
+          "cues": [
+            [
+              "To be fair, Bluetooth Classic can save power too."
+            ],
+            [
+              "It has sniff mode, where the peripheral wakes only in agreed slots to listen.",
+              "The longer the sniff interval, the lower the average current."
+            ],
+            [
+              {
+                "text": "Since version 2.1 there is also sniff subrating, letting it sleep longer when traffic is light.",
+                "spoken": "Since version two point one there is also sniff subrating, letting it sleep longer when traffic is light."
+              }
+            ],
+            [
+              "Bluetooth mice and keyboards rely on these modes to last for months."
+            ],
+            [
+              "But it still has to stay in hopping sync, so its idle cost is always a notch above BLE.",
+              "And Classic connections are slow to set up, so quick reconnects after a drop are not its strength."
+            ]
+          ]
+        },
+        {
+          "visual": "battery-life",
+          "cues": [
+            [
+              "On the battery, the difference is dramatic."
+            ],
+            [
+              "Bluetooth earbuds usually measure battery life per charge in hours.",
+              "As long as music plays, the radio and the decoder have to keep working."
+            ],
+            [
+              "A BLE beacon on a coin cell, though, may run for more than a year.",
+              "Some beacons even claim three to five years without a battery change."
+            ],
+            [
+              "Keep in mind, though, these are two completely different workloads."
+            ],
+            [
+              "Make BLE transmit continuously at high speed, and its power draw climbs sharply too.",
+              "Power savings come from how the application is designed, not just which Bluetooth you pick."
+            ]
+          ]
+        },
+        {
+          "visual": "power-calc",
+          "cues": [
+            [
+              "Let's work through a simple example."
+            ],
+            [
+              {
+                "text": "Imagine a temperature sensor that wakes once per second and draws 5 milliamps for 2 milliseconds.",
+                "spoken": "Imagine a temperature sensor that wakes once per second and draws five milliamps for two milliseconds."
+              },
+              "That already includes waking up, sending, and receiving the acknowledgment."
+            ],
+            [
+              {
+                "text": "Averaged out, active transmission contributes only about 10 microamps.",
+                "spoken": "Averaged out, active transmission contributes only about ten microamps."
+              },
+              {
+                "text": "The math is simple: 5 milliamps times a duty cycle of two in a thousand.",
+                "spoken": "The math is simple: five milliamps times a duty cycle of two in a thousand."
+              }
+            ],
+            [
+              {
+                "text": "Add about 2 microamps of sleep leakage, and the total average is about 12 microamps.",
+                "spoken": "Add about two microamps of sleep leakage, and the total average is about twelve microamps."
+              }
+            ],
+            [
+              {
+                "text": "A CR2032 coin cell holds about 225 milliamp-hours.",
+                "spoken": "A C R twenty thirty-two coin cell holds about two hundred twenty-five milliamp hours."
+              },
+              {
+                "text": "225 divided by 0.012 is about 18,000 hours, close to two years.",
+                "spoken": "Two hundred twenty-five divided by zero point zero one two is about eighteen thousand hours, close to two years."
+              }
+            ],
+            [
+              "Use the same battery to stream audio, and it might be gone in a few hours.",
+              "Streaming averages several milliamps, hundreds of times more."
+            ]
+          ]
+        },
+        {
+          "visual": "throughput",
+          "cues": [
+            [
+              "So what about throughput?"
+            ],
+            [
+              {
+                "text": "Classic EDR runs at 3 Mbps over the air, with roughly 2 Mbps at the application layer.",
+                "spoken": "Classic E D R runs at three megabits per second over the air, with roughly two megabits per second at the application layer."
+              },
+              "Packet headers, acknowledgments and slot scheduling all take a share of the bandwidth."
+            ],
+            [
+              {
+                "text": "Early BLE packets were small, so applications often saw only a few hundred kbps.",
+                "spoken": "Early B L E packets were small, so applications often saw only a few hundred kilobits per second."
+              },
+              {
+                "text": "Each packet carried just 27 bytes, so headers took a large share.",
+                "spoken": "Each packet carried just twenty-seven bytes, so headers took a large share."
+              }
+            ],
+            [
+              {
+                "text": "Version 4.2 added Data Length Extension, letting one packet carry up to 251 bytes.",
+                "spoken": "Version four point two added Data Length Extension, letting one packet carry up to two hundred fifty-one bytes."
+              }
+            ],
+            [
+              {
+                "text": "Combine that with LE 2M from version 5.0, and applications can approach 1.4 Mbps in theory.",
+                "spoken": "Combine that with L E two M from version five point oh, and applications can approach one point four megabits per second in theory."
+              },
+              "Doubling the air rate also halves the time the same data spends on air."
+            ],
+            [
+              "Real numbers are limited by the phone's operating system and connection parameters, and usually come in lower.",
+              "Things like the connection interval and packets per event all affect the result."
+            ]
+          ]
+        },
+        {
+          "visual": "tradeoff",
+          "cues": [
+            [
+              "Latency is a trade-off too."
+            ],
+            [
+              "The shorter the BLE connection interval, the faster the response, but the higher the power draw.",
+              "Game controllers and mice usually ask for the shortest interval."
+            ],
+            [
+              "A longer interval saves power, at the cost of data waiting for the next connection event.",
+              "For a sensor that reports once a minute, that delay does not matter at all."
+            ],
+            [
+              "Once a Classic link is up, latency is steady, but it always pays a higher idle cost."
+            ],
+            [
+              "So the key question is whether your data is a continuous stream or occasional small packets.",
+              "Get clear on the shape of your data, and the answer is usually obvious."
+            ]
+          ]
+        }
+      ]
+    },
+    {
+      "kicker": "05 Stacks, Audio & Security",
+      "heading": "Protocol Stacks, Audio and Security",
+      "beats": [
+        {
+          "visual": "stacks",
+          "cues": [
+            [
+              "Let's move one layer up and look at the protocol stacks.",
+              {
+                "text": "Both are split into a controller and a host, which talk to each other over the HCI interface.",
+                "spoken": "Both are split into a controller and a host, which talk to each other over the H C I interface."
+              }
+            ],
+            [
+              {
+                "text": "Classic Bluetooth puts RFCOMM on top of L2CAP to emulate a serial port.",
+                "spoken": "Classic Bluetooth puts R F comm on top of L 2 cap to emulate a serial port."
+              },
+              {
+                "text": "SDP handles service discovery, so the other side knows which features you support.",
+                "spoken": "S D P handles service discovery, so the other side knows which features you support."
+              }
+            ],
+            [
+              {
+                "text": "Every use case has its own profile, such as A2DP for music and HFP for phone calls.",
+                "spoken": "Every use case has its own profile, such as A 2 D P for music and H F P for phone calls."
+              },
+              {
+                "text": "Keyboards and mice use HID, while file transfer has profiles like OPP and FTP.",
+                "spoken": "Keyboards and mice use H I D, while file transfer has profiles like O P P and F T P."
+              }
+            ],
+            [
+              {
+                "text": "Bluetooth Low Energy unifies all data into the Attribute Protocol, ATT, with GATT on top of it.",
+                "spoken": "Bluetooth Low Energy unifies all data into the Attribute Protocol, A T T, with gatt on top of it."
+              }
+            ],
+            [
+              {
+                "text": "Meanwhile, GAP manages roles and advertising, and SMP handles pairing and keys.",
+                "spoken": "Meanwhile, gap manages roles and advertising, and S M P handles pairing and keys."
+              }
+            ]
+          ]
+        },
+        {
+          "visual": "gatt-tree",
+          "cues": [
+            [
+              {
+                "text": "The GATT data model looks a lot like a tree.",
+                "spoken": "The gatt data model looks a lot like a tree."
+              }
+            ],
+            [
+              "A device offers several services, and each service contains several characteristics."
+            ],
+            [
+              "For example, the Heart Rate service contains a Heart Rate Measurement characteristic.",
+              {
+                "text": "Standard services like this are defined by the Bluetooth SIG and use short 16-bit UUIDs.",
+                "spoken": "Standard services like this are defined by the Bluetooth sig and use short sixteen bit U U I Ds."
+              }
+            ],
+            [
+              "A phone can read or write it, or subscribe to notifications, so new values are pushed the moment they change.",
+              "Notifications need no reply, while indications must be confirmed, which makes them more reliable."
+            ],
+            [
+              "This unified model means new devices no longer need a custom protocol for every use case.",
+              {
+                "text": "Vendors can also define their own services using custom 128-bit UUIDs.",
+                "spoken": "Vendors can also define their own services using custom one hundred twenty-eight bit U U I Ds."
+              }
+            ]
+          ]
+        },
+        {
+          "visual": "profile-migration",
+          "cues": [
+            [
+              "Interestingly, many Classic profiles now have a counterpart on Low Energy."
+            ],
+            [
+              {
+                "text": "Keyboards and mice can switch to HID over GATT and greatly extend their battery life.",
+                "spoken": "Keyboards and mice can switch to H I D over gatt and greatly extend their battery life."
+              }
+            ],
+            [
+              {
+                "text": "Data used to travel over the Serial Port Profile; now it mostly uses custom GATT services.",
+                "spoken": "Data used to travel over the Serial Port Profile; now it mostly uses custom gatt services."
+              }
+            ],
+            [
+              "Even hearing aids are moving from proprietary solutions to the LE Audio standard.",
+              "Each hearing aid brand used to have its own protocol, so cross-brand phone support was a constant pain point."
+            ],
+            [
+              "In other words, Low Energy started with sensors and is expanding into territory that once belonged to Classic.",
+              "Still, for music streaming and in-car calling, the installed base of Classic remains enormous."
+            ]
+          ]
+        },
+        {
+          "visual": "audio",
+          "cues": [
+            [
+              "Audio is where the two differ the most."
+            ],
+            [
+              {
+                "text": "Bluetooth headphones have traditionally used Classic, with A2DP and codecs like SBC or AAC.",
+                "spoken": "Bluetooth headphones have traditionally used Classic, with A 2 D P and codecs like S B C or A A C."
+              },
+              {
+                "text": "Phone calls go over HFP, carrying two-way voice on a synchronous SCO link.",
+                "spoken": "Phone calls go over H F P, carrying two-way voice on a synchronous S C O link."
+              }
+            ],
+            [
+              "LE Audio, announced in 2020, finally lets Low Energy carry high-quality audio as well.",
+              "It builds audio on Low Energy's isochronous channels, with a completely redesigned architecture."
+            ],
+            [
+              {
+                "text": "It uses the new LC3 codec, which keeps good sound quality at lower bit rates.",
+                "spoken": "It uses the new L C 3 codec, which keeps good sound quality at lower bit rates."
+              },
+              {
+                "text": "Listening tests show LC3 can match SBC quality at roughly half the bit rate.",
+                "spoken": "Listening tests show L C 3 can match S B C quality at roughly half the bit rate."
+              }
+            ],
+            [
+              "With isochronous channels, the left and right earbuds can each receive their own independent audio stream.",
+              {
+                "text": "This is called a Connected Isochronous Group, or CIS, and it keeps both ears precisely in sync.",
+                "spoken": "This is called a Connected Isochronous Group, or C I S, and it keeps both ears precisely in sync."
+              }
+            ],
+            [
+              "It also supports Auracast broadcast audio, so one transmitter can serve an unlimited number of headphones.",
+              {
+                "text": "Under the hood it uses a Broadcast Isochronous Group, or BIS, and receivers don't need to pair.",
+                "spoken": "Under the hood it uses a Broadcast Isochronous Group, or B I S, and receivers don't need to pair."
+              }
+            ]
+          ]
+        },
+        {
+          "visual": "security",
+          "cues": [
+            [
+              "On security, the two have also followed different paths."
+            ],
+            [
+              "Early Classic Bluetooth paired with PIN codes, which were easy to brute-force.",
+              "If an attacker sniffed the pairing exchange, a four-digit PIN could be cracked almost instantly."
+            ],
+            [
+              {
+                "text": "Secure Simple Pairing in version 2.1 introduced elliptic-curve key exchange, a major security upgrade.",
+                "spoken": "Secure Simple Pairing in version two point one introduced elliptic-curve key exchange, a major security upgrade."
+              },
+              "It also defined methods like Numeric Comparison and Passkey Entry to defend against man-in-the-middle attacks."
+            ],
+            [
+              {
+                "text": "Low Energy's legacy pairing in versions 4.0 and 4.1 could likewise be sniffed and cracked.",
+                "spoken": "Low Energy's legacy pairing in versions four point oh and four point one could likewise be sniffed and cracked."
+              }
+            ],
+            [
+              {
+                "text": "Only with LE Secure Connections in version 4.2 did it adopt P-256 elliptic-curve key exchange.",
+                "spoken": "Only with L E Secure Connections in version four point two did it adopt P two fifty-six elliptic-curve key exchange."
+              },
+              {
+                "text": "For encryption, both use AES-CCM in Secure Connections mode.",
+                "spoken": "For encryption, both use A E S, C C M in Secure Connections mode."
+              }
+            ],
+            [
+              "So when designing a new product, enforce Secure Connections and avoid unauthenticated pairing methods."
+            ]
+          ]
+        },
+        {
+          "visual": "privacy",
+          "cues": [
+            [
+              "Low Energy has one more especially important feature: privacy."
+            ],
+            [
+              "Because Low Energy devices advertise constantly, a fixed address is easy to track."
+            ],
+            [
+              "So Low Energy supports resolvable private addresses, which rotate the advertising address periodically.",
+              "The specification recommends changing it about every fifteen minutes, and phones typically do something similar."
+            ],
+            [
+              "Only paired devices that have exchanged the Identity Resolving Key can recognize who it is.",
+              {
+                "text": "This key, called the IRK, is exchanged during pairing, and the controller then resolves addresses automatically.",
+                "spoken": "This key, called the I R K, is exchanged during pairing, and the controller then resolves addresses automatically."
+              }
+            ]
+          ]
+        }
+      ]
+    },
+    {
+      "kicker": "06 Applications & Selection",
+      "heading": "Use Cases and How to Choose",
+      "beats": [
+        {
+          "visual": "use-cases",
+          "cues": [
+            [
+              "Finally, let's put every aspect back into real-world applications."
+            ],
+            [
+              "Classic still dominates music streaming, hands-free calling in cars, and legacy peripherals.",
+              "These markets have a huge installed base, so compatibility often matters more than power savings."
+            ],
+            [
+              "Low Energy is the workhorse of wearables, health devices, smart homes and asset tracking.",
+              "From bathroom scales and glucose meters to door locks and light bulbs, nearly all of them talk to phones over Low Energy."
+            ],
+            [
+              "Phones, laptops and car head units usually need to support both.",
+              "These dual-mode devices share one chip and one antenna, and the controller time-slices the two kinds of links."
+            ]
+          ]
+        },
+        {
+          "visual": "new-features",
+          "cues": [
+            [
+              "Notice that new features are appearing almost exclusively on the Low Energy side."
+            ],
+            [
+              {
+                "text": "Direction finding in version 5.1 can estimate a signal's angle of arrival.",
+                "spoken": "Direction finding in version five point one can estimate a signal's angle of arrival."
+              },
+              "The receiver measures phase differences across multiple antennas to work out which direction the signal came from."
+            ],
+            [
+              {
+                "text": "Channel Sounding in version 6.0 enables far more accurate distance measurement.",
+                "spoken": "Channel Sounding in version six point oh enables far more accurate distance measurement."
+              },
+              "It combines phase-based ranging with round-trip timing, and beats signal-strength estimates by a wide margin."
+            ],
+            [
+              "Add Mesh and Auracast, and the reach of Low Energy keeps growing.",
+              "Mesh lets thousands of nodes form one network, which is ideal for commercial lighting control."
+            ]
+          ]
+        },
+        {
+          "visual": "decision",
+          "cues": [
+            [
+              "So how should you choose when building a product?"
+            ],
+            [
+              "If you must work with lots of existing headsets, car kits or serial-port devices, Classic is still essential."
+            ],
+            [
+              "If the device runs on a battery and only sends small bursts of data, Low Energy is the first choice."
+            ],
+            [
+              {
+                "text": "For a brand-new audio product, support LE Audio and keep A2DP as a compatibility fallback.",
+                "spoken": "For a brand-new audio product, support L E Audio and keep A 2 D P as a compatibility fallback."
+              },
+              {
+                "text": "That way new phones get LC3 and Auracast, while older phones can still connect.",
+                "spoken": "That way new phones get L C 3 and Auracast, while older phones can still connect."
+              }
+            ],
+            [
+              "When you need many nodes or location features, go straight to the Low Energy ecosystem.",
+              "Think warehouse asset tracking, indoor navigation, or lighting networks across an entire building."
+            ]
+          ]
+        },
+        {
+          "visual": "developer",
+          "cues": [
+            [
+              "When choosing, don't forget the constraints on the software side."
+            ],
+            [
+              "On iOS, a regular app can only reach Low Energy through Core Bluetooth.",
+              "And once an app goes to the background, its scanning and advertising are restricted."
+            ],
+            [
+              {
+                "text": "To use a custom protocol over Classic Bluetooth directly, you usually need to join Apple's MFi program.",
+                "spoken": "To use a custom protocol over Classic Bluetooth directly, you usually need to join Apple's M F I program."
+              }
+            ],
+            [
+              "Android, on the other hand, offers APIs for both Classic and Low Energy.",
+              "But Bluetooth chips and drivers vary widely across phones, so testing on real devices is essential."
+            ],
+            [
+              {
+                "text": "In the browser, Web Bluetooth also supports only Low Energy GATT access.",
+                "spoken": "In the browser, Web Bluetooth also supports only Low Energy gatt access."
+              }
+            ],
+            [
+              {
+                "text": "Finally, every Bluetooth product must complete Bluetooth SIG qualification and listing before it ships.",
+                "spoken": "Finally, every Bluetooth product must complete Bluetooth sig qualification and listing before it ships."
+              }
+            ]
+          ]
+        },
+        {
+          "visual": "scorecard",
+          "cues": [
+            [
+              "Let's do a quick final recap."
+            ],
+            [
+              {
+                "text": "On radio, Classic uses 79 one-megahertz channels, while Low Energy uses 40 two-megahertz channels.",
+                "spoken": "On radio, Classic uses seventy-nine one-megahertz channels, while Low Energy uses forty two-megahertz channels."
+              }
+            ],
+            [
+              "On connections, Classic needs inquiry and paging first, while Low Energy connects quickly through advertising."
+            ],
+            [
+              "On power, Low Energy wins with an extremely low duty cycle; for sustained throughput, Classic stays steady.",
+              {
+                "text": "EDR reaches an air rate of 3 Mbps, while Low Energy's 2M PHY runs at 2 Mbps.",
+                "spoken": "E D R reaches an air rate of three megabits per second, while Low Energy's two M fy runs at two megabits per second."
+              }
+            ],
+            [
+              {
+                "text": "On the stack, Classic relies on many profiles, while Low Energy unifies data with GATT.",
+                "spoken": "On the stack, Classic relies on many profiles, while Low Energy unifies data with gatt."
+              },
+              "On security, both should use Secure Connections, and Low Energy adds private addresses for privacy."
+            ]
+          ]
+        },
+        {
+          "visual": "outro",
+          "cues": [
+            [
+              "These two Bluetooths aren't old versus new; they're complementary technologies built for different workloads.",
+              "One excels at continuous streaming, the other at low power and broadcasting, and each has its own stage."
+            ],
+            [
+              "Once you understand their differences, you can pick the right wireless solution for your product.",
+              "As LE Audio and Channel Sounding spread, Low Energy will only become more important."
+            ],
+            [
+              "Thanks for watching, and see you next time."
+            ]
+          ]
+        }
+      ]
+    }
+  ]
+}

@@ -610,6 +610,8 @@ async function main() {
       composition,
       serveUrl: bundleLocation,
       codec: 'h264',
+      imageFormat: 'png',
+      colorSpace: 'bt709',
       outputLocation: outputPath,
       inputProps,
       browserExecutable,

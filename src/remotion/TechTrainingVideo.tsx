@@ -14,6 +14,7 @@ import {
 } from './lib/scene-layout-policy';
 import { SceneRenderer } from './scenes/SceneRenderer';
 import { IllustratedPage } from './components/IllustratedPage';
+import { IsoDaylightScene } from './scenes/IsoDaylightScene';
 
 export interface TechTrainingVideoProps {
   projectTitle: string;
@@ -73,9 +74,21 @@ export const TechTrainingVideo: React.FC<TechTrainingVideoProps> = ({
                 : `${audioBaseUrl}${scene.tts.audioUrl}`
               : undefined;
 
+          // The light style has its own stage and captions; imported slides and wireless shots keep their renderer.
+          const isoDaylight = videoTheme === 'iso-daylight' && scene.template !== 'pptx-slide' && !scene.wirelessShot;
+
           return (
             <Series.Sequence key={scene.id} durationInFrames={sceneFrames}>
               <AbsoluteFill>
+                {isoDaylight ? (
+                  <IsoDaylightScene
+                    scene={scene}
+                    projectTitle={projectTitle}
+                    duration={effectiveDuration}
+                    captionStyle={captionStyle}
+                    technicalTermsWhitelist={approvedTechnicalTerms}
+                  />
+                ) : <>
                 <div
                   style={{
                     position: 'absolute',
@@ -111,6 +124,7 @@ export const TechTrainingVideo: React.FC<TechTrainingVideoProps> = ({
                   videoTheme={videoTheme}
                   technicalTermsWhitelist={approvedTechnicalTerms}
                 />
+                </>}
                 {scene.wirelessShot && <WirelessPage scene={scene}/>}
                 <TeachingLayer timeline={timeline} assetBase={audioBaseUrl}/>
                 {resolvedAudio && <Audio src={resolvedAudio} />}

@@ -9,6 +9,9 @@ import { BrowserFlow } from '../compositions/browser-flow';
 import { TitleCard, titleCardDefaultProps } from '../compositions/title-card';
 import { WifiConnectionProcess } from '../compositions/wifi-connection';
 import { Wifi8NPCA } from './Wifi8NPCA';
+import { BluetoothClassicVsLEEn } from './bluetooth/BluetoothClassicVsLEEn';
+import { BluetoothClassicVsLEZh } from './bluetooth/BluetoothClassicVsLEZh';
+import { btVideoSchema } from './bluetooth/schema';
 
 const defaultProject = createEmptyProject('debug-logic');
 
@@ -85,6 +88,46 @@ export const RemotionRoot: React.FC = () => {
       fps={30}
       width={1920}
       height={1080}
+    />
+    {/* zh-TW narration: BreezyVoice @ 1.5x */}
+    <Composition
+      id="BluetoothClassicComparisonWithLowEnergyInAllAspsect"
+      component={BluetoothClassicVsLEZh}
+      schema={btVideoSchema}
+      durationInFrames={36000}
+      fps={30}
+      width={1920}
+      height={1080}
+      defaultProps={{
+        title: '傳統藍牙 vs 低功耗藍牙',
+        subtitle: 'Bluetooth Classic (BR/EDR) × Bluetooth Low Energy：全面比較',
+        accentColor: '#ffad42',
+        classicColor: '#5ab0ff',
+        backgroundColor: '#070707',
+        inkColor: '#f3eadc',
+        captionFontSize: 60,
+        bgmVolume: 0.12,
+      }}
+    />
+    {/* English narration: Kokoro-82M @ 1.5x */}
+    <Composition
+      id="BluetoothClassicComparisonWithLowEnergyInAllAspsectEn"
+      component={BluetoothClassicVsLEEn}
+      schema={btVideoSchema}
+      durationInFrames={36000}
+      fps={30}
+      width={1920}
+      height={1080}
+      defaultProps={{
+        title: 'Bluetooth Classic vs Low Energy',
+        subtitle: 'BR/EDR × Bluetooth LE: a complete comparison',
+        accentColor: '#ffad42',
+        classicColor: '#5ab0ff',
+        backgroundColor: '#070707',
+        inkColor: '#f3eadc',
+        captionFontSize: 60,
+        bgmVolume: 0.12,
+      }}
     />
     <Composition
       id="AutomaticRunnerTest"

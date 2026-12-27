@@ -1151,7 +1151,7 @@ export const SourceWizardModal: React.FC<SourceWizardModalProps> = ({
                       aria-hidden="true"
                     >
                       <span className="absolute inset-x-2.5 top-2.5 flex items-center justify-between">
-                        <span className="px-1 py-0.5 text-[5px] font-bold tracking-wider text-white" style={{ backgroundColor: theme.panelSurface, fontFamily: theme.labelFontFamily }}>
+                        <span className="px-1 py-0.5 text-[5px] font-bold tracking-wider" style={{ color: theme.id === 'iso-daylight' ? '#12224a' : '#fff', backgroundColor: theme.panelSurface, fontFamily: theme.labelFontFamily }}>
                           {theme.patternLabel}
                         </span>
                         <span className="h-1.5 w-8" style={{ backgroundColor: theme.secondaryAccent }} />
@@ -1166,7 +1166,7 @@ export const SourceWizardModal: React.FC<SourceWizardModalProps> = ({
                           paddingLeft: theme.layout === 'drafting-sheet' ? 4 : 0,
                         }}
                       >
-                        <span className="block h-1.5 w-full bg-white/80" />
+                        <span className={`block h-1.5 w-full ${theme.id === 'iso-daylight' ? 'bg-slate-800/80' : 'bg-white/80'}`} />
                         <span className="mt-1.5 block h-1 w-2/3" style={{ backgroundColor: theme.accentColor, marginLeft: theme.layout === 'flow-canvas' ? 'auto' : theme.layout === 'split-console' ? 'auto' : undefined, marginRight: theme.layout === 'flow-canvas' ? 'auto' : undefined }} />
                       </span>
                       <span

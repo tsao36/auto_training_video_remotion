@@ -7,7 +7,8 @@ import {
   VoiceProfile,
   VoiceProfileProvider,
 } from '../types/training';
-import { getVideoTheme } from './videoThemes';
+import { ASSET_ART_STYLES, type CharacterRecord } from './characterStudioLibrary';
+import { getVideoTheme, VIDEO_THEMES } from './videoThemes';
 
 export type ReferenceSourceType = 'youtube' | 'local-file';
 export type VideoContentSourceMode = 'subject' | 'markdown';
@@ -158,6 +159,59 @@ export interface ReferenceVideoPromptConfig {
   renderFinalMp4: boolean;
   editableInputs: string[];
   extraInstructions: string;
+}
+
+export interface ArtStyleOption {
+  id: string;
+  group: string;
+  label: string;
+  patch: Partial<ReferenceVideoPromptConfig>;
+}
+
+const customStyle = (customVisualStyle: string) => ({ visualStyleMode: 'custom' as const, customVisualStyle });
+
+/** One flat list of looks for the quick-create form. `library` is the user's Character Studio assets. */
+export function buildArtStyleOptions(library: CharacterRecord[] = []): ArtStyleOption[] {
+  // Only workspace URLs: data/blob URLs would bloat the brief and mean nothing to the agent.
+  const assets = library.flatMap((item) => {
+    const url = item.modelUrl || item.imageUrl;
+    return url?.startsWith('/') ? [`${item.name} (public${url})`] : [];
+  });
+  return [
+    { id: 'lemo-opuscar', group: '動畫技法', label: 'Lemo-Opuscar（需 Agent 安裝外掛）', patch: { visualStyleMode: 'lemo-opuscar', customVisualStyle: '' } },
+    {
+      id: 'blender-3d',
+      group: '動畫技法',
+      label: 'Blender 3D',
+      patch: customStyle('Blender-modelled 3D scenes: build or reuse GLB models (see public/models and Blender_Model), render them in Remotion with @remotion/three, and drive all motion from the frame number.'),
+    },
+    {
+      id: 'remotion-svg',
+      group: '動畫技法',
+      label: 'Remotion SVG 向量動畫',
+      patch: customStyle('Pure Remotion SVG motion graphics: hand-built vector diagrams, path draw-on and shape animation driven by useCurrentFrame; no 3D models or generated bitmap art.'),
+    },
+    ...ASSET_ART_STYLES.map((style) => ({
+      id: `studio-${style.id}`,
+      group: 'Character Studio',
+      label: style.label,
+      patch: customStyle(`Character Studio art style "${style.label}": ${style.prompt}.`),
+    })),
+    ...(assets.length > 0
+      ? [{
+          id: 'studio-library',
+          group: 'Character Studio',
+          label: `我的素材庫角色與物件（${assets.length}）`,
+          patch: customStyle(`Build the scenes around these Character Studio assets, keeping their look consistent: ${assets.join('; ')}.`),
+        }]
+      : []),
+    ...VIDEO_THEMES.map((theme) => ({
+      id: `theme-${theme.id}`,
+      group: '內建主題',
+      label: theme.name,
+      patch: { visualStyleMode: 'theme-preset' as const, videoTheme: theme.id, customVisualStyle: '' },
+    })),
+  ];
 }
 
 export function extractYouTubeVideoId(raw: string): string | null {

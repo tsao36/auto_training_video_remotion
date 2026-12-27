@@ -1,7 +1,8 @@
 import path from 'node:path';
 import { Config } from '@remotion/cli/config';
 
-Config.setVideoImageFormat('jpeg');
+Config.setVideoImageFormat('png');
+Config.setColorSpace('bt709');
 Config.setOverwriteOutput(true);
 Config.overrideWebpackConfig((current) => ({
   ...current,

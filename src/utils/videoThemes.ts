@@ -27,6 +27,8 @@ export interface VideoThemeDefinition {
   scenePadding: string;
   panelRadius: number;
   gridDrift?: number;
+  /** Art direction handed to the video agent when a palette and description are not enough. */
+  agentDirection?: string;
 }
 
 export const VIDEO_THEMES: VideoThemeDefinition[] = [
@@ -134,6 +136,35 @@ VIDEO_THEMES.push(
     patternLabel: 'NEON / LIGHT',
     motion: 'aurora-flow',
     layout: 'flow-canvas',
+  },
+  {
+    ...baseTheme,
+    id: 'iso-daylight',
+    name: '等角透視日光解說',
+    description: '淺色底的等角透視場景、引線標籤、白色圓角卡片與橘色關鍵字字幕，適合技術觀念解說。',
+    previewColors: ['#f3f7fc', '#e8752e', '#3b6fe0'],
+    backgroundColor: '#f3f7fc',
+    backgroundImage: 'linear-gradient(180deg, #eaf1fa 0%, #f8fbfe 55%, #f3f7fc 100%)',
+    backgroundSize: 'auto',
+    accentColor: '#d9661f',
+    secondaryAccent: '#3b6fe0',
+    panelSurface: '#ffffff',
+    panelBorder: '#dce5f2',
+    hudSurface: '#ffffff',
+    captionSurface: '#ffffff',
+    patternLabel: 'ISO / DAYLIGHT',
+    motion: 'editorial-beats',
+    layout: 'flow-canvas',
+    panelRadius: 16,
+    agentDirection: [
+      'Light isometric tech explainer.',
+      'Backdrop: near-white blue-grey gradient; navy #12224a text; orange #d9661f emphasis, blue #3b6fe0 and green #2fbf84 as category colors.',
+      'Stage: one flat-shaded isometric diorama per idea (rooms, devices, roads, blocks) with soft shadows, built from a physical analogy and reused across neighbouring scenes.',
+      'Annotation: white pill labels with a colored dot and thin leader line; section chips with a colored left bar; side-by-side white cards for comparisons; a small navy badge on schematic (not to scale) visuals.',
+      'Motion: objects drop or grow in one at a time on the narration beat; signal rings and moving dashes show data flow; the camera zooms into the part being explained.',
+      'Captions: white rounded card, bold navy text with the key term in orange.',
+      'Draw all art and branding originally.',
+    ].join(' '),
   },
 );
 
