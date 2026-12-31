@@ -1,0 +1,115 @@
+.episode {
+  color: var(--color-slate-200);
+  font-size: 14px;
+  line-height: 1.55;
+  min-width: 0;
+}
+.episode fieldset,
+.episode section {
+  min-width: 0;
+  display: grid;
+  gap: 16px;
+}
+.episode fieldset:disabled {
+  opacity: 0.68;
+}
+.episode label {
+  display: grid;
+  gap: 6px;
+  font-size: 13px;
+}
+.episode input:not([type='checkbox'], [type='radio']),
+.episode select,
+.episode textarea {
+  font: inherit;
+  min-width: 0;
+  width: 100%;
+  background: var(--color-slate-950);
+  border: 1px solid var(--color-slate-700);
+  border-radius: 8px;
+  color: white;
+  padding: 9px 12px;
+}
+.episode textarea {
+  min-height: 76px;
+  resize: vertical;
+}
+.episode button,
+.episode .action {
+  padding: 9px 15px;
+  border-radius: 8px;
+  background: var(--color-slate-800);
+  border: 1px solid var(--color-slate-600);
+  color: var(--color-slate-100);
+  font-weight: 600;
+  cursor: pointer;
+}
+.episode button.primary {
+  background: var(--color-cyan-300);
+  color: var(--color-slate-950);
+  border-color: #67e8f9;
+}
+.episode button:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+.episode button:enabled:hover {
+  filter: brightness(1.18);
+}
+.episode :focus-visible {
+  outline: 2px solid #67e8f9;
+  outline-offset: 2px;
+}
+.episode .row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+.episode .cols {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 235px), 1fr));
+  gap: 14px;
+}
+.episode article,
+.episode details {
+  padding: 15px;
+  border: 1px solid var(--color-slate-700);
+  border-radius: 12px;
+  background: var(--color-slate-950);
+  overflow-wrap: anywhere;
+}
+.episode summary {
+  cursor: pointer;
+  color: var(--color-cyan-200);
+  font-weight: 600;
+}
+.episode details[open] > summary {
+  margin-bottom: 12px;
+}
+.episode small {
+  display: block;
+  color: var(--color-slate-400);
+  font-size: 12px;
+}
+.episode h3 {
+  font-size: 18px;
+  font-weight: 600;
+  color: #fff;
+}
+.episode input[type='checkbox'],
+.episode input[type='radio'] {
+  accent-color: var(--color-cyan-300);
+}
+.episode .warn {
+  color: #fcd797;
+}
+.episode audio {
+  height: 36px;
+  max-width: 100%;
+}
+.episode .metric {
+  font-size: 22px;
+  color: var(--color-cyan-300);
+  font-weight: 600;
+}

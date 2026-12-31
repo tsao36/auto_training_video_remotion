@@ -139,7 +139,7 @@ export const SourceWizardModal: React.FC<SourceWizardModalProps> = ({
   const [createTtsOnFirstRun, setCreateTtsOnFirstRun] = useState(false);
   const dialogRef = useDialogFocus(isOpen, onClose);
   const [language, setLanguage] = useState<ContentLanguage>(DEFAULT_CONTENT_LANGUAGE);
-  const [inputMode, setInputMode] = useState<'topic-llm' | 'upload'>('topic-llm');
+  const [inputMode, setInputMode] = useState<'topic-llm' | 'upload'>('upload');
   const [topic, setTopic] = useState('');
   const [odmMode, setOdmMode] = useState(false);
   const [scene3dMode, setScene3dMode] = useState<Scene3dMode>('procedural');
@@ -1089,7 +1089,7 @@ export const SourceWizardModal: React.FC<SourceWizardModalProps> = ({
                     點擊上傳 PowerPoint (.pptx) 或 PDF (.pdf)
                   </div>
                   <div className="text-xs text-slate-500 mt-1">
-                    匯入 .pptx 將 100% 還原每張投影片原始版面、圖片、表格與文字，並生成完全對應投影片內容的旁白腳本
+                    匯入 .pptx 後將依投影片順序生成旁白。請在預覽中確認版面、圖表與文字。
                   </div>
                 </>
               )}

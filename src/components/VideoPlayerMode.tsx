@@ -1,4 +1,4 @@
-import {projectFrames} from '../utils/teachingTimeline';
+import {projectFrames,sceneTimeline} from '../utils/teachingTimeline';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Player, PlayerRef } from '@remotion/player';
 import { preloadAudio } from '@remotion/preload';
@@ -103,6 +103,7 @@ export const VideoPlayerMode: React.FC<VideoPlayerModeProps> = ({
   const [mp4Error, setMp4Error] = useState<string | null>(null);
   const [revealingFile, setRevealingFile] = useState(false);
   const [revealError, setRevealError] = useState<string | null>(null);
+  const [practice,setPractice]=useState<{id:string;prompt:string;answer:string;guess:string;shown:boolean}>();
   const [activeSceneIdx, setActiveSceneIdx] = useState(0);
   const [openingEditor, setOpeningEditor] = useState(false);
 
@@ -155,6 +156,7 @@ export const VideoPlayerMode: React.FC<VideoPlayerModeProps> = ({
     setRevealError(null);
     setSourceSelection('auto');
     setMp4Error(null);
+    setPractice(undefined);
     setActiveSceneIdx(0);
   }, [selectedId]);
 
@@ -259,6 +261,20 @@ export const VideoPlayerMode: React.FC<VideoPlayerModeProps> = ({
     const onFrameUpdate = (e: { detail: { frame: number } }) => {
       const idx = getSceneIndexAtFrame(loadedProject.scenes, e.detail.frame, VIDEO_FPS);
       setActiveSceneIdx((prev) => (prev === idx ? prev : idx));
+      const scene=loadedProject.scenes[idx];
+      if(loadedProject.episode&&scene?.beats?.some(b=>b.kind==='question')){
+        const timeline=sceneTimeline(scene,VIDEO_FPS);
+        const start=getSceneStartFrames(loadedProject.scenes)[idx];
+        const elapsed=e.detail.frame-start-timeline.speechFrames;
+        if(elapsed>=0&&elapsed<8&&practice?.id!==scene.id){
+          const prompt=scene.beats.find(b=>b.kind==='question')?.label;
+          const answer=scene.beats.find(b=>b.kind==='answer')?.label;
+          if(prompt&&answer){
+            player.pause();
+            setPractice({id:scene.id,prompt,answer,guess:'',shown:false});
+          }
+        }
+      }
     };
 
     player.addEventListener('ended', onEnded);
@@ -267,7 +283,7 @@ export const VideoPlayerMode: React.FC<VideoPlayerModeProps> = ({
       player.removeEventListener('ended', onEnded);
       player.removeEventListener('frameupdate', onFrameUpdate);
     };
-  }, [isPlayingMp4, loadedProject, handleVideoEnded]);
+  }, [isPlayingMp4, loadedProject, handleVideoEnded,practice?.id]);
 
   // Keyboard shortcuts: Shift+N (next), Shift+P (prev).
   useEffect(() => {
@@ -770,6 +786,11 @@ export const VideoPlayerMode: React.FC<VideoPlayerModeProps> = ({
                   </div>
                 )}
 
+                {practice&&!isPlayingMp4&&loadedProject?.scenes[activeSceneIdx]?.id===practice.id&&<div className="episode space-y-2 rounded-lg border border-cyan-600 p-3">
+                  <label>{practice.prompt}<input placeholder="寫下你的預測（不會儲存）" value={practice.guess} onChange={e=>setPractice({...practice,guess:e.target.value})}/></label>
+                  {practice.shown?<p>{practice.answer}</p>:<button onClick={()=>setPractice({...practice,shown:true})}>查看解答</button>}
+                  <button onClick={()=>playerRef.current?.play()}>繼續播放</button>
+                </div>}
                 {/* Chapter / Scene Strip in Live Preview Mode */}
                 {!isPlayingMp4 && loadedProject && loadedProject.scenes.length > 0 && (
                   <div className="pt-2.5 border-t border-slate-800/80 space-y-2">
@@ -783,7 +804,7 @@ export const VideoPlayerMode: React.FC<VideoPlayerModeProps> = ({
                     </div>
                     <div className="flex h-9 gap-1 w-full rounded-lg overflow-hidden bg-slate-950 p-1 border border-slate-800">
                       {loadedProject.scenes.map((scene, idx) => {
-                        const widthPct = (scene.durationSeconds / Math.max(1, totalSeconds)) * 100;
+                        const widthPct = (sceneTimeline(scene,VIDEO_FPS).frames / VIDEO_FPS / Math.max(1, totalSeconds)) * 100;
                         const active = idx === activeSceneIdx;
                         return (
                           <button

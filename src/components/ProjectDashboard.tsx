@@ -1,3 +1,5 @@
+import {EpisodeBuilder} from './EpisodeBuilder';
+import type {Production} from '../utils/episode';
 import React, { Suspense, lazy, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowDown,
@@ -28,6 +30,7 @@ import { formatDuration } from '../utils/planGenerator';
 import { CHAT_MODEL_IDS } from '../utils/llmModelCatalog';
 import type { StageEvent, StageModels } from '../utils/illustratedStages';
 
+const SourceWizard = lazy(()=>import('./SourceWizardModal').then(m=>({default:m.SourceWizardModal})));
 const SettingsPanel = lazy(() => import('./SettingsPanel').then((m) => ({ default: m.SettingsPanel })));
 const RemotionPlayground = lazy(() => import('./RemotionPlayground').then((m) => ({ default: m.RemotionPlayground })));
 const ReferenceVideoPromptBuilder = lazy(() =>
@@ -58,7 +61,8 @@ interface ProjectDashboardProps {
   onOpenProject: (projectId: string) => Promise<void>;
   onOpenPlayer: (projectId?: string) => void;
   onDeleteProject: (projectId: string) => Promise<void>;
-  onIllustrate: (topic:string, seconds:number, audience:string, language:ContentLanguage, models:StageModels, videoTheme:VideoThemeId, report:(event:StageEvent)=>void,history:StageEvent[],sceneNumber?:number,correction?:string) => Promise<void>;
+  onIllustrate: (topic:string, seconds:number, audience:string, language:ContentLanguage, models:StageModels, videoTheme:VideoThemeId, report:(event:StageEvent)=>void,history:StageEvent[],sceneNumber?:number,correction?:string,production?:Production) => Promise<void>;
+  onDeck: (project:import('../types/training').TrainingProject,notice?:string)=>Promise<void>;
   onImportPackage: (file: File) => Promise<void>;
 }
 
@@ -99,10 +103,13 @@ export const ProjectDashboard: React.FC<ProjectDashboardProps> = ({
   onOpenPlayer,
   onDeleteProject,
   onIllustrate,
+  onDeck,
   onImportPackage,
 }) => {
   const [query, setQuery] = useState('');
   const [restored]=useState(loadCreation);
+  const [wizard,showWizard]=useState(false);
+  const [longForm,setLongForm]=useState(!restored);
   const [topic,setTopic]=useState(restored?.topic??'');
   const [audience,setAudience]=useState(restored?.audience??'');
   const [seconds,setSeconds]=useState(restored?.seconds??300);
@@ -268,7 +275,13 @@ export const ProjectDashboard: React.FC<ProjectDashboardProps> = ({
 
       <main className="flex-1 overflow-y-auto">
         <div className="w-full mx-auto px-6 py-8 space-y-8">
-          {tab==='projects' && <form className="flex flex-wrap items-end gap-3" onSubmit={event=>{event.preventDefault();void startCreation();}}>
+          {tab==='projects' && <div className="flex flex-wrap gap-2 text-sm">
+            {['長篇教學 · 10–20 分鐘','快速插畫 · 30 秒–10 分鐘'].map((name,i)=><button key={name} disabled={drawing} type="button" aria-pressed={longForm===(i===0)} onClick={()=>setLongForm(i===0)} className="rounded-lg border border-slate-700 px-4 py-2 text-slate-300 aria-pressed:border-cyan-400 aria-pressed:bg-cyan-950 aria-pressed:text-cyan-100">{name}</button>)}
+            <button type="button" className="rounded-lg border border-slate-700 px-4 py-2 text-slate-300" onClick={()=>showWizard(true)}>逐頁簡報與進階精靈</button>
+          </div>}
+          {wizard&&<Suspense fallback={<TabLoadingFallback/>}><SourceWizard isOpen onClose={()=>showWizard(false)} onProjectCreated={onDeck}/></Suspense>}
+          {tab==='projects'&&longForm&&<EpisodeBuilder onProduce={(production,theme,models,report)=>onIllustrate(production.episode.brief.topic,production.episode.outline.chapters.reduce((sum,c)=>sum+c.seconds,0),production.episode.outline.audience,production.episode.brief.language,models,theme,report,[],undefined,undefined,production)}/>}
+          {tab==='projects' && !longForm && <form className="flex flex-wrap items-end gap-3" onSubmit={event=>{event.preventDefault();void startCreation();}}>
             <h2 className="w-full text-lg font-semibold text-white">建立小偵探風格教學影片</h2>
             <fieldset disabled={drawing||resumable} className="contents"><label className="grid flex-1 min-w-48 gap-2 text-sm font-bold text-slate-200">教學主題<input required minLength={2} maxLength={240} disabled={drawing} value={topic} onChange={event=>setTopic(event.target.value)} placeholder="輸入主題，例如：平板怎麼上網" className="rounded border border-slate-600 bg-slate-900 px-3 py-2 text-white"/></label>
             <label className="grid gap-2 text-xs text-slate-300">片長<select disabled={drawing} value={seconds} onChange={event=>setSeconds(Number(event.target.value))} className="rounded border border-slate-600 bg-slate-900 px-3 py-2 text-sm"><option value={30}>30 秒</option><option value={60}>1 分鐘</option><option value={300}>5 分鐘</option><option value={600}>10 分鐘</option></select></label>

@@ -13,7 +13,7 @@ import {
   getSceneStageStyle,
 } from './lib/scene-layout-policy';
 import { SceneRenderer } from './scenes/SceneRenderer';
-import { IllustratedPage } from './components/IllustratedPage';
+import { IllustratedFrame, IllustratedPage } from './components/IllustratedPage';
 import { IsoDaylightScene } from './scenes/IsoDaylightScene';
 
 export interface TechTrainingVideoProps {
@@ -27,6 +27,71 @@ export interface TechTrainingVideoProps {
   scene3dMode?: Scene3dMode;
   /** Project content language, used so language-aware renderers (e.g. metaphor preset labels) never fall back to the wrong language. */
   language?: ContentLanguage;
+}
+
+function EpisodeEnd({
+  text,
+  frames,
+  scene,
+  assetBaseUrl,
+}: {
+  text: string;
+  frames: number;
+  scene: SceneSpec;
+  assetBaseUrl?: string;
+}) {
+  const frame = useCurrentFrame();
+  const { fps } = useVideoConfig();
+  const start = Math.max(0, frames - fps * 10);
+  if (frame < start) return null;
+  const progress = Math.min(1, (frame - start) / (fps * 0.45));
+  return (
+    <div
+      style={{
+        position: 'absolute',
+        inset: '0 0 190px',
+        display: 'flex',
+        alignItems: 'center',
+        background: 'linear-gradient(110deg,#081c35 25%,#123348 75%,#0a2035)',
+        opacity: progress,
+        padding: 110,
+        color: 'white',
+      }}
+    >
+      <div
+        style={{
+          width: '47%',
+          fontSize: Math.min(62, 640 / Math.sqrt(text.length)),
+          lineHeight: 1.4,
+          fontWeight: 700,
+          transform: 'translateY(' + (1 - progress) * 30 + 'px)',
+        }}
+      >
+        <div style={{ height: 8, width: 120, background: '#6ce2df', marginBottom: 38 }} />
+        {text}
+      </div>
+      <div
+        style={{
+          marginLeft: 'auto',
+          width: '43%',
+          aspectRatio: '16/9',
+          border: '3px solid #53a2b0',
+          borderRadius: 24,
+          background: '#071729',
+          overflow: 'hidden',
+        }}
+      >
+        {scene.illustratedBoard && (
+          <IllustratedFrame
+            board={scene.illustratedBoard}
+            title={scene.title}
+            progress={Math.min(1, (frame - start) / (fps * 5))}
+            assetBaseUrl={assetBaseUrl}
+          />
+        )}
+      </div>
+    </div>
+  );
 }
 
 export const TechTrainingVideo: React.FC<TechTrainingVideoProps> = ({
@@ -127,6 +192,7 @@ export const TechTrainingVideo: React.FC<TechTrainingVideoProps> = ({
                 </>}
                 {scene.wirelessShot && <WirelessPage scene={scene}/>}
                 <TeachingLayer timeline={timeline} assetBase={audioBaseUrl}/>
+                {scene.endScreen&&<EpisodeEnd scene={scene} assetBaseUrl={audioBaseUrl} text={scene.endScreen} frames={timeline.speechFrames}/>}
                 {resolvedAudio && <Audio src={resolvedAudio} />}
               </AbsoluteFill>
             </Series.Sequence>

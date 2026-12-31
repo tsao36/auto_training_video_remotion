@@ -12,6 +12,8 @@ import { Wifi8NPCA } from './Wifi8NPCA';
 import { BluetoothClassicVsLEEn } from './bluetooth/BluetoothClassicVsLEEn';
 import { BluetoothClassicVsLEZh } from './bluetooth/BluetoothClassicVsLEZh';
 import { btVideoSchema } from './bluetooth/schema';
+import { SciDemo, SCI_FPS, SCI_TOTAL } from './sci/SciDemo';
+import { WifiVisionFusion, WV_FPS, WV_TOTAL, wifiVisionDefaultProps } from './wifisensing/WifiVisionFusion';
 
 const defaultProject = createEmptyProject('debug-logic');
 
@@ -128,6 +130,33 @@ export const RemotionRoot: React.FC = () => {
         captionFontSize: 60,
         bgmVolume: 0.12,
       }}
+    />
+    <Composition
+      id="BluetoothSCIDemo"
+      component={SciDemo}
+      durationInFrames={SCI_TOTAL}
+      fps={SCI_FPS}
+      width={1920}
+      height={1080}
+      defaultProps={{musicVolume: 0.55}}
+    />
+    <Composition
+      id="WifiVisionFusion"
+      component={WifiVisionFusion}
+      durationInFrames={WV_TOTAL}
+      fps={WV_FPS}
+      width={1920}
+      height={1080}
+      defaultProps={wifiVisionDefaultProps}
+    />
+    <Composition
+      id="WifiVisionFusionNarrated"
+      component={WifiVisionFusion}
+      durationInFrames={WV_TOTAL}
+      fps={WV_FPS}
+      width={1920}
+      height={1080}
+      defaultProps={{...wifiVisionDefaultProps, narration: true}}
     />
     <Composition
       id="AutomaticRunnerTest"

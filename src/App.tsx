@@ -1,4 +1,6 @@
 import {projectFrames, sceneTimeline, replaceTeachingMedia} from './utils/teachingTimeline';
+import {chapterAt,episodeIssues} from './utils/episode';
+import {EpisodeReview} from './components/EpisodeReview';
 import {readIllustratedPlan,sceneCheckpoint,type StageEvent} from './utils/illustratedStages';
 import {illustratedRevision} from './utils/illustratedReview';
 import { Suspense, lazy, useEffect, useMemo, useRef, useState } from 'react';
@@ -151,11 +153,21 @@ type PendingTechnicalTermsAction =
   | { type: 'render'; previewOnlySceneIndex?: number }
   | { type: 'stills' };
 
+function renderCheckpoint(id:string,value?:string){
+  try{
+    const key='episode-render-'+id;
+    if(value==='')localStorage.removeItem(key);
+    else if(value)localStorage.setItem(key,value);
+    return localStorage.getItem(key)??undefined;
+  }catch{return undefined;}
+}
+
 export function App() {
   const [project, setProject] = useState<TrainingProject>(() => ({
     ...createEmptyProject('debug-logic'),
     llmConfig: loadStoredLlmConfig(),
   }));
+  const [episodeOpen,setEpisodeOpen]=useState(false);
   const [gnaiImageApiKey, setGnaiImageApiKey] = useState(loadStoredGnaiImageApiKey);
   const [selectedSceneIdx, setSelectedSceneIdx] = useState(0);
   const [playbackSceneIdx, setPlaybackSceneIdx] = useState(0);
@@ -226,13 +238,14 @@ export function App() {
   }, [project.id]);
 
   useEffect(() => {
+    if(view!=='editor')return;
     fetch('/api/llm/status')
       .then((r) => (r.ok ? r.json() : null))
       .then((status: { configured?: boolean } | null) => {
         if (status?.configured) setEnvLlmConfigured(true);
       })
       .catch(() => {});
-  }, []);
+  }, [view]);
 
   const playerRef = useRef<PlayerRef>(null);
   const activeProjectIdRef = useRef<string>(project.id);
@@ -317,6 +330,8 @@ export function App() {
     setRenderState({ active: false, progress: 0, status: 'idle' });
     playerRef.current?.seekTo(0);
     setAiNotice(`已載入專案「${loaded.title}」`);
+    const pendingJob=renderCheckpoint(loaded.id);
+    if(loaded.episode&&pendingJob)void executeRender(undefined,loaded,pendingJob);
     setView('editor');
   };
 
@@ -350,7 +365,8 @@ export function App() {
   };
 
   useEffect(() => {
-    void fetchSavedProjects();
+    const start = requestAnimationFrame(() => void fetchSavedProjects());
+    return () => cancelAnimationFrame(start);
   }, []);
 
   const isCurrentProjectSaved = useMemo(
@@ -1456,29 +1472,46 @@ export function App() {
 
   const executeRender = async (
     previewOnlySceneIndex?: number,
-    targetProject: TrainingProject = project
+    targetProject: TrainingProject = project,
+    reconnect?: string,
   ) => {
     setRenderState({ active: true, progress: 5, status: 'bundling' });
     try {
-      const resp = await fetch('/api/render', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          projectTitle: targetProject.title,
-          scenes: targetProject.scenes,
-          previewOnlySceneIndex,
-          project: targetProject,
-        }),
-      });
-      const { jobId, error } = await resp.json();
-      if (!resp.ok) throw new Error(error || '無法啟動 Remotion 輸出');
+      const clearCheckpoint = () => {
+        if (targetProject.episode && renderCheckpoint(targetProject.id) === jobId)
+          renderCheckpoint(targetProject.id, '');
+      };
+      let jobId = reconnect;
+      if (!jobId) {
+        const resp = await fetch('/api/render', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            projectTitle: targetProject.title,
+            scenes: targetProject.scenes,
+            previewOnlySceneIndex,
+            project: targetProject,
+          }),
+        });
+        const data = await resp.json();
+        if (!resp.ok || !data.jobId) throw new Error(data.error || '無法啟動 Remotion 輸出');
+        jobId = String(data.jobId);
+        if (targetProject.episode && previewOnlySceneIndex === undefined)
+          renderCheckpoint(targetProject.id, jobId);
+      }
       setRenderState({ active: true, progress: 5, status: 'bundling', jobId });
 
       const timer = setInterval(async () => {
         try {
+          if (activeProjectIdRef.current !== targetProject.id) {
+            clearInterval(timer);
+            return;
+          }
           const poll = await fetch(`/api/render/${jobId}`);
+          if (poll.status === 404) clearCheckpoint();
           if (!poll.ok) throw new Error('無法取得輸出進度');
           const job = await poll.json();
+          if (job.cancelled || job.status === 'done' || job.status === 'error') clearCheckpoint();
           if (job.cancelled) {
             clearInterval(timer);
             setRenderState({ active: false, progress: 0, status: 'cancelled' });
@@ -1530,6 +1563,7 @@ export function App() {
   };
 
   const requestRender = async (previewOnlySceneIndex?: number) => {
+    if(previewOnlySceneIndex===undefined&&project.episode&&episodeIssues(project).length){setEpisodeOpen(true);return;}
     if(previewOnlySceneIndex===undefined && (project.illustratedReview||project.scenes.some(scene=>scene.illustratedBoard))){
       if(project.illustratedReview?.approvedRevision===await illustratedRevision(project))await executeRender(undefined,project);
       else setIllustratedReviewOpen(true);
@@ -1674,17 +1708,31 @@ export function App() {
           onOpenProject={handleSelectSavedProject}
           onOpenPlayer={(projectId) => void openPlayerMode(projectId)}
           onDeleteProject={handleDeleteSavedProject}
-          onIllustrate={async (topic,durationSeconds,audience,language,stageModels,videoTheme,onStage,history,sceneNumber,correction)=>{
+          onIllustrate={async (topic,durationSeconds,audience,language,stageModels,videoTheme,onStage,history,sceneNumber,correction,production)=>{
             if(renderState.active)throw Error('已有影片正在輸出，請等待完成。');
+            const boardStarted=performance.now();
             const events:StageEvent[]=[...history];
             const redraw=sceneNumber===undefined?undefined:{sceneNumber,correction:correction || history.filter(event=>event.state==='error'&&event.sceneNumbers?.includes(sceneNumber)).at(-1)?.detail};
-            const response=await fetch('/api/llm/illustrated-plan',{method:'POST',headers:{'Content-Type':'application/json',Accept:'application/x-ndjson'},body:JSON.stringify({topic,durationSeconds,audience,language,videoTheme,stageModels,resume:sceneCheckpoint(history),redraw,llmConfig:project.llmConfig})});
+            const response=await fetch('/api/llm/illustrated-plan',{method:'POST',headers:{'Content-Type':'application/json',Accept:'application/x-ndjson'},body:JSON.stringify({topic,durationSeconds,audience,language,videoTheme,stageModels,episode:production?.episode,resume:production?{script:production.script,boards:{}}:sceneCheckpoint(history),redraw,llmConfig:production?loadStoredLlmConfig():project.llmConfig})});
             const plan=await readIllustratedPlan(response,event=>{events.push(event);onStage(event);});
             if(!Array.isArray(plan.scenes)||!plan.scenes.length||plan.scenes.some((scene:TrainingProject['scenes'][number])=>!scene?.illustratedBoard?.scenery?.length||!scene.illustratedBoard.props?.length))throw Error('插畫分鏡不完整，未建立專案。請重新生成。');
             if(redraw)return;
             const draft=applyTtsSettings(createEmptyProject('debug-logic'),loadTtsSettings(),{preserveCustomVoice:true});
             const illustrated:TrainingProject={...draft,title:plan.title,topic,subtitle:topic,language,videoTheme,illustratedReview:{audience:plan.audience,stageModels,events:events.map(({board,scriptPreview,sample,...entry})=>entry)},brief:{audience:plan.audience,objective:topic,sourceUrls:[]},scenes:plan.scenes,targetDurationSeconds:durationSeconds,ttsDeferred:true};
-            const preparedAssets = await ensureStudioImageAssets(illustrated, getCharacterStudioLibrary(), async (usage, artStyle) => {
+            if(production){
+              const {episode,script,audio}=production;
+              illustrated.episode={...episode,boardWallSeconds:Math.round((performance.now()-boardStarted)/1000)};
+              illustrated.brief={audience:plan.audience,objective:episode.outline.objective,sourceUrls:[]};
+              illustrated.rawSourceText=episode.brief.sources.map(p=>p.location+'\n'+p.text).join('\n\n');
+              if(illustrated.rawSourceText)illustrated.sourceType='research-text';
+              illustrated.scenes=plan.scenes.map((scene,i)=>({
+                ...scene,endScreen:i===plan.scenes.length-1?episode.outline.next:undefined,chapterTitle:episode.outline.chapters[chapterAt(episode.counts,i)].title,
+                visualDescription:script.scenes[i].visualIntent||scene.visualDescription,
+                ...audio?.[i],durationSeconds:episode.timings?.[i]??scene.durationSeconds
+              }));
+              Object.assign(illustrated,applyTtsSettings(illustrated,loadTtsSettings(),{overrideProvider:true}));
+            }
+            const preparedAssets = production&&!gnaiImageApiKey?{assets:getCharacterStudioLibrary(),generated:[],reused:[]}:await ensureStudioImageAssets(illustrated, getCharacterStudioLibrary(), async (usage, artStyle) => {
               const response = await fetch('/api/characters/generate-image', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
@@ -1727,6 +1775,11 @@ export function App() {
             setProject(sharedAssets.project);setSelectedSceneIdx(0);setView('editor');
             if(sharedAssets.linkedCount) setAiNotice(`已生成 ${preparedAssets.generated.length} 個新圖片、重用 ${preparedAssets.reused.length} 個既有圖片，並套用 ${sharedAssets.linkedCount} 個 Character Studio 共享資產。`);
             setIllustratedReviewOpen(true);
+          }}
+          onDeck={async(next,notice)=>{
+            await saveProjectToDisk(next,false,true);
+            setProject(next);setSelectedSceneIdx(0);setView('editor');
+            if(notice)setAiNotice(notice);
           }}
           onImportPackage={importProjectPackage}
         />
@@ -2017,6 +2070,8 @@ export function App() {
             存系列模板
           </button>
 
+          {project.episode&&<button className="rounded-lg bg-cyan-900 px-3 py-2 text-xs text-cyan-100" onClick={()=>setEpisodeOpen(true)}>品質與發布</button>}
+          {project.episode&&episodeOpen&&<EpisodeReview project={project} close={()=>setEpisodeOpen(false)} save={episode=>{const next={...project,episode};setProject(next);void saveProjectToDisk(next,false);}}/>}
           <button
             type="button"
             onClick={() => void downloadProjectPackage()}
@@ -2459,7 +2514,7 @@ export function App() {
             </div>
             <div className="flex h-11 gap-1 w-full rounded-lg overflow-hidden bg-slate-950 p-1 border border-slate-800">
               {project.scenes.map((s, idx) => {
-                const widthPct = (s.durationSeconds / Math.max(1, totalSeconds)) * 100;
+                const widthPct = (sceneTimeline(s,VIDEO_FPS).frames / VIDEO_FPS / Math.max(1, totalSeconds)) * 100;
                 const active = idx === playbackSceneIdx;
                 return (
                   <button

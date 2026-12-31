@@ -1,4 +1,4 @@
-import {sceneTimeline} from '../src/utils/teachingTimeline';
+import {projectFrames,sceneTimeline} from '../src/utils/teachingTimeline';
 import {illustratedRevision} from '../src/utils/illustratedReview';
 import cors from 'cors';
 import express from 'express';
@@ -21,12 +21,14 @@ import {
   compareSceneSnapshotWithLlm,
   generateVideoPlanWithLlm,
   generateIllustratedPlan,
+  planEpisode,
   getEnvLlmStatus,
   isChildAudience,
   regenerateSceneWithLlm,
   resolveLlmConfig,
   reviewProjectMetaphorsWithLlm,
 } from './llmGenerator';
+import {episodeIssues} from '../src/utils/episode';
 import { generateImage } from './imageGeneration';
 import {
   cancelModlyRun,
@@ -182,6 +184,29 @@ interface PreviewStillsJob {
 }
 
 const renderJobs = new Map<string, RenderJob>();
+const statusDir = path.join(PROJECTS_DIR, '.episode-cache', 'renders');
+function saveRenderStatus(id: string, job: RenderJob) {
+  renderJobs.set(id, job);
+  try {
+    fs.mkdirSync(statusDir, { recursive: true });
+    const temp = path.join(statusDir, id + '.tmp');
+    fs.writeFileSync(temp, JSON.stringify(job));
+    fs.renameSync(temp, path.join(statusDir, id + '.json'));
+  } catch (error) {
+    console.warn('Unable to checkpoint render status', error);
+  }
+}
+function readRenderStatus(id: string): RenderJob | undefined {
+  if (renderJobs.has(id)) return renderJobs.get(id);
+  if (!/^render-\d+$/.test(id)) return;
+  try {
+    const job = JSON.parse(fs.readFileSync(path.join(statusDir, id + '.json'), 'utf8')) as RenderJob;
+    if (job.status === 'done' || job.status === 'error') return job;
+    return { ...job, status: 'error', error: '伺服器已重新啟動。已保存專案與配音，請重新輸出 MP4。' };
+  } catch {
+    return;
+  }
+}
 const previewStillsJobs = new Map<string, PreviewStillsJob>();
 const MAX_CONCURRENT_RENDERS = Math.max(1, Number(process.env.REMOTION_MAX_CONCURRENT_RENDERS) || 2);
 const REMOTION_RENDER_TOKEN = process.env.REMOTION_RENDER_TOKEN?.trim() || '';
@@ -436,7 +461,7 @@ function writeSavedProject(project: TrainingProject, newRender?: RenderedVideoRe
 
 function toProjectSummary(record: SavedProjectRecord): SavedProjectSummary {
   const scenes = record.project.scenes || [];
-  const totalDurationSeconds = scenes.reduce((sum, s) => sum + (Number(s.durationSeconds) || 0), 0);
+  const totalDurationSeconds = projectFrames(scenes,record.project.fps||30)/(record.project.fps||30);
   const renders = record.renders || [];
   const latestFullRender = renders.find((r) => !r.isPreview) || renders[0];
 
@@ -1042,6 +1067,11 @@ app.post('/api/music/upload', upload.single('file'), (req, res) => {
 });
 
 // LLM Auto-Generate full video script + matching Remotion graphics & effects
+app.post('/api/episode/plan',async(req,res)=>{
+  try{res.json(await planEpisode(req.body));}
+  catch(error){res.status(422).json({error:error instanceof Error?error.message:'規劃失敗'});}
+});
+
 app.post('/api/llm/illustrated-plan', async (req,res)=>{
   const topic=typeof req.body.topic==='string'?req.body.topic.trim():'';
   const duration=Number(req.body.durationSeconds??300);
@@ -1055,7 +1085,7 @@ app.post('/api/llm/illustrated-plan', async (req,res)=>{
   if(stream){res.set({'Content-Type':'application/x-ndjson; charset=utf-8','Cache-Control':'no-store','X-Accel-Buffering':'no'});res.flushHeaders();}
   try {
     const language=typeof req.body.language==='string'?req.body.language:undefined;
-    const plan=await generateIllustratedPlan(topic,duration,req.body.llmConfig,audience.trim(),models,event=>emit({type:'stage',event}),req.body.resume,req.body.redraw,language,req.body.videoTheme);
+    const plan=await generateIllustratedPlan(topic,duration,req.body.llmConfig,audience.trim(),models,event=>emit({type:'stage',event}),req.body.resume,req.body.redraw,language,req.body.videoTheme,req.body.episode);
     if(stream){emit({type:'result',plan});res.end();}else res.json(plan);
   }catch(error){const message=error instanceof Error?error.message:'插畫分鏡生成失敗';if(stream){emit({type:'error',error:message});res.end();}else res.status(422).json({error:message});}
 });
@@ -1865,7 +1895,8 @@ app.post('/api/tts/synthesize', async (req, res) => {
     const ttsLanguage = getContentLanguage(language).value;
     const safeId = (sceneId || `scene-${Date.now()}`).replace(/[^a-zA-Z0-9_-]/g, '');
     const isVoicePreview = safeId.startsWith('voice-preview-');
-    const ttsCacheVersion = 'v5-voice-stable-normalized|';
+    const engine = provider==='ming-3.0'?mingTts:provider==='omnivoice'?omniVoice:provider==='moss-tts'?mossTts:openformosa;
+    const ttsCacheVersion = 'v6|'+JSON.stringify([engine?.baseUrl,engine?.model,mingTts?.style,resolvedRefText])+'|';
     const cacheHash = crypto
       .createHash('sha1')
       .update(
@@ -2404,15 +2435,20 @@ app.post('/api/render', async (req, res) => {
       res.status(400).json({error:'場景或預覽幕次無效。'});
       return;
     }
+    if(previewOnlySceneIndex===undefined&&project?.episode){
+      const problems=episodeIssues({...project,scenes});
+      if(problems.length){res.status(409).json({error:problems.join('、')});return;}
+    }
     if (previewOnlySceneIndex === undefined && (project?.illustratedReview || scenes.some(scene=>scene.illustratedBoard))) {
       if (!project?.illustratedReview?.approvedRevision || project.illustratedReview.approvedRevision !== await illustratedRevision({...project,title:projectTitle,scenes})) {
         res.status(409).json({error:'請先檢視並核准目前版本的分鏡圖。'});
         return;
       }
     }
-    const jobId = `render-${Date.now()}`;
+    const renderStarted=Date.now();
+    const jobId = `render-${renderStarted}`;
     const { cancelSignal, cancel } = makeCancelSignal();
-    renderJobs.set(jobId, { id: jobId, status: 'bundling', progress: 0, cancel });
+    saveRenderStatus(jobId, { id: jobId, status: 'bundling', progress: 0, cancel });
     res.json({ jobId });
 
     // Run async render in background
@@ -2450,7 +2486,7 @@ app.post('/api/render', async (req, res) => {
         const outFile = `${jobId}.mp4`;
         const outputLocation = path.join(OUTPUT_DIR, outFile);
 
-        renderJobs.set(jobId, { id: jobId, status: 'rendering', progress: 20, cancel });
+        saveRenderStatus(jobId, { id: jobId, status: 'rendering', progress: 20, cancel });
 
         await renderMedia({
           composition,
@@ -2469,7 +2505,7 @@ app.post('/api/render', async (req, res) => {
         });
 
         // Post-render audio + per-scene visual QA verification
-        renderJobs.set(jobId, { id: jobId, status: 'qa', progress: 97 });
+        saveRenderStatus(jobId, { id: jobId, status: 'qa', progress: 97 });
         const expectAudio = Boolean(project?.backgroundMusic?.url) || selectedScenes.some(
           (s) => Boolean(s?.tts?.audioUrl && s?.tts?.status === 'ready')
         );
@@ -2502,11 +2538,9 @@ app.post('/api/render', async (req, res) => {
         const outputUrl = `/output/${outFile}`;
         if (project?.id) {
           try {
-            const renderedDuration = selectedScenes.reduce(
-              (sum, s) => sum + (Number(s?.durationSeconds) || 0),
-              0
-            );
-            writeSavedProject(project, {
+            const renderedDuration = projectFrames(selectedScenes,project.fps||30)/(project.fps||30);
+            const latest = readSavedProject(project.id);
+            writeSavedProject(latest&&Date.parse(latest.updatedAt)>renderStarted?latest.project:project, {
               jobId,
               outputUrl,
               renderedAt: new Date().toISOString(),
@@ -2521,7 +2555,7 @@ app.post('/api/render', async (req, res) => {
           }
         }
 
-        renderJobs.set(jobId, {
+        saveRenderStatus(jobId, {
           id: jobId,
           status: 'done',
           progress: 100,
@@ -2531,7 +2565,7 @@ app.post('/api/render', async (req, res) => {
       } catch (err) {
         const job = renderJobs.get(jobId);
         if (job?.cancelled) {
-          renderJobs.set(jobId, {
+          saveRenderStatus(jobId, {
             id: jobId,
             status: 'error',
             progress: job?.progress || 0,
@@ -2540,7 +2574,7 @@ app.post('/api/render', async (req, res) => {
           });
         } else {
           console.error('Remotion render failed:', err);
-          renderJobs.set(jobId, {
+          saveRenderStatus(jobId, {
             id: jobId,
             status: 'error',
             progress: 0,
@@ -2574,7 +2608,7 @@ app.post('/api/render/:jobId/cancel', (req, res) => {
 });
 
 app.get('/api/render/:jobId', (req, res) => {
-  const job = renderJobs.get(req.params.jobId);
+  const job = readRenderStatus(req.params.jobId);
   if (!job) {
     res.status(404).json({ error: 'Job not found' });
     return;

@@ -1,0 +1,96 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Wi-Fi 8 NPCA | Narration review</title>
+<style>
+  * {box-sizing:border-box}
+  body {margin:0;color:#101c29;background:#f6f8fa;font:17px/1.5 'Segoe UI',sans-serif;font-variant-numeric:tabular-nums}
+  main {width:min(760px,92%);margin:5vh auto}
+  h1 {font-size:2rem;line-height:1.2;margin-bottom:12px}
+  h2 {font-size:1.3rem;margin:28px 0 8px}
+  select,button {font:inherit;color:inherit;background:white;border:1px solid #8295a6;border-radius:5px;padding:8px 12px;cursor:pointer}
+  select:hover,button:hover {border-color:#074ac2}
+  :focus-visible {outline:3px solid #074ac2;outline-offset:3px}
+  #chapter,audio {display:block;width:100%;margin:16px 0}
+  nav {display:flex;gap:6px}
+  button {flex:1}
+  [aria-pressed=true] {background:#074ac2;color:white;border-color:#074ac2}
+  label,footer {display:flex;align-items:center;justify-content:space-between;gap:16px;padding:12px 0;border-top:1px solid #ccd6df}
+  label select {width:100px}
+  footer {color:#00644c;font-weight:600;flex-wrap:wrap}
+  a {color:#074ac2;text-underline-offset:3px}
+  #error {color:#982509}
+</style>
+<main>
+  <h1>Wi-Fi 8 NPCA: Tsao MOSS</h1>
+  <a href="../out/Wifi8_NPCA_Tsao_MOSS.mp4">Watch the full tutorial</a>
+  <select id="chapter" aria-label="Chapter"></select>
+  <nav aria-label="Audio source">
+    <button aria-pressed="true" data-file="Tsao_voice.m4a">Voice only</button>
+    <button aria-pressed="false" data-file="Tsao_MOSS.mp4">With music</button>
+  </nav>
+  <audio controls preload="metadata" src="../out/Wifi8_NPCA_Tsao_voice.m4a"></audio>
+  <div role="alert" id="error"></div>
+  <h2>Voice quality out of 10</h2>
+  <section id="scores"></section>
+  <footer><output id="mean"></output><span id="status" role="status"></span></footer>
+</main>
+<script>
+  const audio = document.querySelector('audio');
+  const chapter = document.querySelector('#chapter');
+  const statusText = document.querySelector('#status');
+  const errorText = document.querySelector('#error');
+  const names = ['Latency puzzle','Highway analogy','Channel contention','Primary channel','Baseline','Traffic load','Latency spike','Enable NPCA','Check the result','Three readings'];
+  names.forEach((name,index)=>chapter.add(new Option(`${Math.floor(index/2)}:${index%2?'30':'00'}  ${name}`,index)));
+  const key = 'wifi8-npca-tsao-review-v1';
+  let ratings = {};
+  let persistent = true;
+  try { ratings = JSON.parse(localStorage.getItem(key)) || {}; } catch { persistent = false; }
+  const fields = ['Naturalness','Tsao voice similarity','Pace','Clarity'].map(name=>{
+    const label = document.createElement('label');
+    label.textContent = name;
+    const field = document.createElement('select');
+    field.add(new Option('Unrated',''));
+    for (let score=0;score<=10;score++) field.add(new Option(score,score));
+    label.append(field);
+    document.querySelector('#scores').append(label);
+    field.onchange = ()=>{
+      ratings[chapter.value] = fields.map(item=>item.value);
+      try { localStorage.setItem(key,JSON.stringify(ratings)); } catch { persistent=false; }
+      refresh();
+    };
+    return field;
+  });
+  function refresh() {
+    fields.forEach((field,index)=>field.value=ratings[chapter.value]?.[index] ?? '');
+    const scores = Object.values(ratings).flat().filter(value=>value!=='').map(Number);
+    document.querySelector('#mean').textContent = scores.length ? `Mean ${(scores.reduce((total,value)=>total+value,0)/scores.length).toFixed(2)} / 10 (${scores.length}/40 rated)` : 'No ratings yet';
+    statusText.textContent = !persistent ? 'Session only' : scores.length ? 'Saved in this browser' : '';
+  }
+  function play() {
+    audio.play().catch(error=>{if(error.name!=='AbortError') errorText.textContent='Playback unavailable. Check the audio file and retry.';});
+  }
+  chapter.onchange = ()=>{audio.currentTime=Number(chapter.value)*30;refresh();play();};
+  audio.ontimeupdate = audio.onseeked = ()=>{
+    if (!audio.readyState || audio.seeking) return;
+    const current = String(Math.min(9,Math.floor(audio.currentTime/30)));
+    if (chapter.value===current) return;
+    chapter.value=current;
+    refresh();
+  };
+  audio.onerror = ()=>errorText.textContent='Audio unavailable. Check the media files in the out folder.';
+  const buttons = document.querySelectorAll('button');
+  buttons.forEach(button=>button.onclick=()=>{
+    if (button.getAttribute('aria-pressed')==='true') return;
+    const position=audio.currentTime;
+    const resume=!audio.paused;
+    errorText.textContent='';
+    buttons.forEach(item=>item.setAttribute('aria-pressed',String(item===button)));
+    audio.src='../out/Wifi8_NPCA_'+button.dataset.file;
+    audio.currentTime=position;
+    if (resume) play();
+  });
+  refresh();
+</script>
+</html>

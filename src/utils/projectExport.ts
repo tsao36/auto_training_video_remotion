@@ -1,3 +1,4 @@
+import {chapterTimes,stamp,scorecard} from './episode';
 import {projectFrames,sceneTimeline} from './teachingTimeline';
 import type { RenderedVideoRecord, TrainingProject } from '../types/training';
 import { generateProjectCaptions, serializeCaptions } from './captions';
@@ -111,6 +112,66 @@ export async function buildProjectExportZip(params: {
     'templates/series-template.json',
   ];
 
+  if (project.episode) {
+    const { outline, metrics, brief } = project.episode;
+    const times = chapterTimes(project);
+    const publicLinks = brief.sources
+      .filter((p) => /^https?:/.test(p.location))
+      .map((p) => p.location.split(' · ')[0]);
+    Object.assign(uploadMetadata, {
+      titleOptions: outline.titles,
+      thumbnailConcepts: outline.thumbnails,
+      tags: outline.keywords,
+      description: [
+        outline.description,
+        '',
+        ...times.map((t) => stamp(t.start) + ' ' + t.title),
+        '',
+        outline.next,
+      ].join('\n'),
+      chapters: times.map((t) => ({ seconds: t.start, title: t.title })),
+      sourceUrls: [...new Set(publicLinks)],
+      nextEpisode: outline.next,
+    });
+    const extras: Record<string, string> = {
+      'upload/transcript.txt': project.scenes.map((s) => s.script).join('\n\n'),
+      'upload/summary.txt': [
+        outline.objective,
+        ...outline.chapters.map((c) => [c.title, c.outcome, c.challenge, c.answer].join('\n')),
+      ].join('\n\n'),
+      'upload/thumbnails.txt': outline.titles
+        .map((title, i) => title + '\n' + outline.thumbnails[i])
+        .join('\n\n'),
+      'upload/shorts.txt': times
+        .map((t) => stamp(t.start) + ' · ' + t.title + '\n' + project.scenes[t.index].script)
+        .join('\n\n'),
+      'metadata/evidence.json': JSON.stringify(
+        outline.chapters.map((c) => ({
+          title: c.title,
+          claims: c.claims.map((x) => ({
+            ...x,
+            location: brief.sources.find((s) => s.id === x.source)?.location,
+          })),
+        })),
+        null,
+        2,
+      ),
+      'metadata/quality.json': JSON.stringify(
+        {
+          scorecard: scorecard(project),
+          metrics,
+          boardWallSeconds: project.episode.boardWallSeconds,
+          audioWallSeconds: project.episode.audioWallSeconds,
+        },
+        null,
+        2,
+      ),
+    };
+    for (const [file, value] of Object.entries(extras)) {
+      zip.file(file, value);
+      files.push(file);
+    }
+  }
   zip.file('project.json', projectJson);
   zip.file('captions/project.srt', srt);
   zip.file('captions/project.vtt', vtt);

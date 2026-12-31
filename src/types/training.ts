@@ -601,6 +601,7 @@ export interface TeachingBeat {
 }
 
 export interface SceneSpec {
+  endScreen?:string;
   beats?: TeachingBeat[];
   wirelessShot?: import('../../previews/scene2/Storybook').Shot;
   illustratedBoard?: import('../utils/illustratedBoard').IllustratedBoard;
@@ -714,6 +715,7 @@ export interface ProductionReviewState {
 }
 
 export interface TrainingProject {
+  episode?: import('../utils/episode').Episode;
   illustratedReview?: {audience:string; approvedRevision?:string; stageModels?:import('../utils/illustratedStages').StageModels; events?:import('../utils/illustratedStages').StageEvent[]};
   id: string;
   title: string;

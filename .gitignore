@@ -9,6 +9,8 @@ node_modules/
 __pycache__/
 dist/
 output/
+projects/.episode-cache/
+public/audio/episode-*.wav
 .playwright-mcp/
 public/audio/tts-*.mp3
 public/audio/voice-preview-*.wav
